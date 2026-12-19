@@ -1,0 +1,1660 @@
+diff --git a/.env.example b/.env.example
+index c591a37..f9f659f 100644
+--- a/.env.example
++++ b/.env.example
+@@ -27,22 +27,21 @@ CERTIFICATE_ID_PREFIX=AFA-CERT
+ CURRENCY=KES
+ 
+ # ---------------------------------------------------------------------------
+-# M-PESA Daraja C2B (automatic Paybill payment confirmation)
+-# Get the keys from https://developer.safaricom.co.ke (My Apps). Leave empty to
+-# keep the manual "submit your M-PESA code" flow only.
++# M-PESA Daraja C2B
++# Configure this in the web interface: Management portal -> M-PESA -> M-PESA settings.
++# The variables below are OPTIONAL. Any you set override the saved value and lock
++# that field on the settings page (handy for keeping the secret out of the database).
+ # ---------------------------------------------------------------------------
+-MPESA_ENVIRONMENT=sandbox                 # sandbox | production
+-MPESA_CONSUMER_KEY=
+-MPESA_CONSUMER_SECRET=
+-MPESA_SHORTCODE=600984                    # your Paybill (sandbox test shortcodes are on the Daraja portal)
+-MPESA_C2B_API_VERSION=v2                  # v2 masks the payer's phone number in callbacks
+-MPESA_RESPONSE_TYPE=Completed             # Completed | Cancelled when the validation URL is unreachable
+-# Secret part of the callback URLs. Use hex so it can never contain a word Daraja bans:
+-#   python -c "import secrets; print(secrets.token_hex(24))"
+-MPESA_CALLBACK_TOKEN=
+-MPESA_CALLBACK_BASE_URL=https://aiforwardafrica.com
+-MPESA_VALIDATE_ACCOUNT=False              # True = reject unknown account numbers (Safaricom must enable external validation)
+-# Optional allow-list of Safaricom callback IPs (comma separated). Confirm the
+-# current list with Safaricom / your logs before enabling; empty accepts any IP.
+-MPESA_ALLOWED_IPS=
+-MPESA_TRUST_X_FORWARDED_FOR=False         # True behind Nginx/a load balancer that sets X-Forwarded-For
++# MPESA_ACTIVE=True                       # automatic confirmation on/off
++# MPESA_ENVIRONMENT=production            # sandbox | production
++# MPESA_CONSUMER_KEY=
++# MPESA_CONSUMER_SECRET=
++# MPESA_SHORTCODE=                        # your Paybill number
++# MPESA_C2B_API_VERSION=v2
++# MPESA_RESPONSE_TYPE=Completed           # Completed | Cancelled
++# MPESA_CALLBACK_TOKEN=                   # python -c "import secrets; print(secrets.token_hex(24))"
++# MPESA_CALLBACK_BASE_URL=https://aiforwardafrica.com
++# MPESA_VALIDATE_ACCOUNT=False
++# MPESA_ALLOWED_IPS=                      # comma separated
++# MPESA_TRUST_X_FORWARDED_FOR=False
++# MPESA_TIMEOUT=30
+diff --git a/README.md b/README.md
+index 3a80405..67e0b11 100644
+--- a/README.md
++++ b/README.md
+@@ -127,17 +127,19 @@ When a student pays your Paybill with their **Student ID as the account number**
+ - Payments whose account number matches nobody land in **Management portal → M-PESA** as *Needs review*, where you assign them to a student in one click. If a student types their M-PESA receipt code on their programme page, a waiting payment is applied automatically.
+ - Duplicate callbacks for the same receipt are ignored, and the callback always gets a success response so Safaricom stops retrying.
+ 
+-### Setup
+-1. Create an app on the Daraja portal and copy the consumer key and secret.
+-2. Set the `MPESA_*` variables (see `.env.example`). Generate the callback token with `python -c "import secrets; print(secrets.token_hex(24))"`.
+-3. `python manage.py migrate`
+-4. Check the URLs, then register them with Safaricom:
+-   ```bash
+-   python manage.py mpesa_register_urls --dry-run
+-   python manage.py mpesa_register_urls
+-   ```
+-   Your site must be reachable over public HTTPS. For sandbox testing from your own computer, use a tunnel and pass `--base-url https://<your-tunnel-address>`.
+-5. Sandbox test: `python manage.py mpesa_simulate --account AFA-2026-0001 --amount 3500`
++### Setup (all in the web interface)
++Sign in as a **superuser** and open **Management portal → M-PESA → M-PESA settings**. The page has a setup checklist:
++
++1. **Save Daraja credentials**: environment (sandbox/production), consumer key and secret from your app on the Daraja developer portal, and your Paybill number. The secret is write-only: it's never shown again, and leaving the box blank keeps the saved one.
++2. **Test connection**: checks the credentials with Safaricom.
++3. **Register URLs with Safaricom**: the page shows the exact callback URLs and checks them against Daraja's rules first. Enter your public HTTPS address under *Public site address* (or leave it blank to use the address you're browsing on).
++4. **Switch automatic confirmation on** and save.
++
++In the sandbox, use **Simulate a payment** on the same page to send a test payment. Other options there: reject unknown account numbers, an IP allow-list, proxy setting, request timeout, and **Regenerate callback token** if the URLs ever leak (then register again).
++
++The callback token is generated automatically. When automatic confirmation is off, payments Safaricom sends are still recorded as *Received* for you to apply by hand, so nothing is lost.
++
++**Environment variables (optional).** Any `MPESA_*` variable from `.env.example` overrides the saved value and locks that field on the settings page, for example to keep the consumer secret out of the database. The command-line tools still work too: `python manage.py mpesa_register_urls` and `python manage.py mpesa_simulate`.
+ 
+ Notes: Daraja refuses callback URLs that contain words like *mpesa*, *safaricom*, *exec*, *cmd*, *sql* or *query*, so the endpoints live at `/payments/c2b/<token>/confirmation/` and `/payments/c2b/<token>/validation/`. Daraja callbacks are not signed: keep the token secret, and optionally restrict callers with `MPESA_ALLOWED_IPS`. In production, register URLs once per shortcode; to change them, delete them under URL Management on the Daraja portal and register again. The validation URL is only called if Safaricom has enabled external validation on your shortcode.
+ 
+diff --git a/accounts/decorators.py b/accounts/decorators.py
+index 1dae6f1..79a78b9 100644
+--- a/accounts/decorators.py
++++ b/accounts/decorators.py
+@@ -20,6 +20,20 @@ def staff_required(view_func):
+     return wrapper
+ 
+ 
++def superuser_required(view_func):
++    """Platform owners only: used for settings that hold payment credentials."""
++
++    @login_required
++    @wraps(view_func)
++    def wrapper(request, *args, **kwargs):
++        if not request.user.is_superuser:
++            messages.error(request, "Only a superuser can change payment settings.")
++            return redirect("portal:overview" if request.user.is_staff else "accounts:after_login")
++        return view_func(request, *args, **kwargs)
++
++    return wrapper
++
++
+ def approved_learner_required(view_func):
+     """Learners whose StudentProfile has been approved by an administrator."""
+ 
+diff --git a/config/settings.py b/config/settings.py
+index 1964a85..f4f2cad 100644
+--- a/config/settings.py
++++ b/config/settings.py
+@@ -188,27 +188,27 @@ CERTIFICATE_ID_PREFIX = env("CERTIFICATE_ID_PREFIX", "AFA-CERT")
+ CURRENCY = env("CURRENCY", "KES")
+ 
+ # ---------------------------------------------------------------------------
+-# M-PESA Daraja (C2B Paybill). Payments are confirmed automatically when
+-# Safaricom posts to the confirmation URL. Leave the keys empty to keep the
+-# manual "submit transaction code" flow only.
+-# ---------------------------------------------------------------------------
+-MPESA = {
+-    "ENVIRONMENT": env("MPESA_ENVIRONMENT", "sandbox"),          # sandbox | production
+-    "CONSUMER_KEY": env("MPESA_CONSUMER_KEY", ""),
+-    "CONSUMER_SECRET": env("MPESA_CONSUMER_SECRET", ""),
+-    "SHORTCODE": env("MPESA_SHORTCODE", ""),                      # your Paybill number
+-    "API_VERSION": env("MPESA_C2B_API_VERSION", "v2"),            # v2 masks the payer's phone number
+-    "RESPONSE_TYPE": env("MPESA_RESPONSE_TYPE", "Completed"),     # if validation URL is unreachable
+-    # Secret path segment in the callback URLs. Daraja callbacks are not signed,
+-    # so this token (plus the optional IP allow-list) is what keeps forged posts out.
+-    "CALLBACK_TOKEN": env("MPESA_CALLBACK_TOKEN", ""),
+-    "CALLBACK_BASE_URL": env("MPESA_CALLBACK_BASE_URL", ""),      # e.g. https://aiforwardafrica.com
+-    "VALIDATE_ACCOUNT": env_bool("MPESA_VALIDATE_ACCOUNT", False),  # reject unknown account numbers
+-    "ALLOWED_IPS": env_list("MPESA_ALLOWED_IPS", ""),             # empty = accept any IP
+-    "TRUST_X_FORWARDED_FOR": env_bool("MPESA_TRUST_X_FORWARDED_FOR", False),
+-    "TIMEOUT": int(env("MPESA_TIMEOUT", "30")),
++# M-PESA Daraja (C2B Paybill)
++# Configure it in the web interface: Management portal -> M-PESA -> Settings.
++# Any of these environment variables, when set, override the saved value and
++# lock that field in the web form (useful for keeping secrets off the database).
++# ---------------------------------------------------------------------------
++MPESA_ENV_VARS = {
++    "ACTIVE": "MPESA_ACTIVE",
++    "ENVIRONMENT": "MPESA_ENVIRONMENT",
++    "CONSUMER_KEY": "MPESA_CONSUMER_KEY",
++    "CONSUMER_SECRET": "MPESA_CONSUMER_SECRET",
++    "SHORTCODE": "MPESA_SHORTCODE",
++    "API_VERSION": "MPESA_C2B_API_VERSION",
++    "RESPONSE_TYPE": "MPESA_RESPONSE_TYPE",
++    "CALLBACK_TOKEN": "MPESA_CALLBACK_TOKEN",
++    "CALLBACK_BASE_URL": "MPESA_CALLBACK_BASE_URL",
++    "VALIDATE_ACCOUNT": "MPESA_VALIDATE_ACCOUNT",
++    "ALLOWED_IPS": "MPESA_ALLOWED_IPS",
++    "TRUST_X_FORWARDED_FOR": "MPESA_TRUST_X_FORWARDED_FOR",
++    "TIMEOUT": "MPESA_TIMEOUT",
+ }
+-MPESA_ENABLED = bool(MPESA["CONSUMER_KEY"] and MPESA["SHORTCODE"] and MPESA["CALLBACK_TOKEN"])
++MPESA_ENV_OVERRIDES = {key: os.environ[var] for key, var in MPESA_ENV_VARS.items() if os.environ.get(var, "").strip()}
+ 
+ # ---------------------------------------------------------------------------
+ # Production hardening (active when DEBUG is off)
+diff --git a/core/context_processors.py b/core/context_processors.py
+index 67d66fe..bae9d9e 100644
+--- a/core/context_processors.py
++++ b/core/context_processors.py
+@@ -1,16 +1,17 @@
+-from django.conf import settings
+-
+ from .models import SiteSettings
+ 
+ 
+ def site(request):
+     """Branding and footer navigation available in every template."""
++    from payments.conf import get_config
+     from services.models import Service
+ 
++    mpesa = get_config()
++
+     return {
+         "site": SiteSettings.load(),
+         "footer_services": Service.objects.on_programmes_page().only("title", "slug", "code")[:6],
+         # Daraja C2B: payments to the Paybill are confirmed automatically when enabled
+-        "mpesa_auto": settings.MPESA_ENABLED,
+-        "mpesa_shortcode": settings.MPESA["SHORTCODE"],
++        "mpesa_auto": mpesa["ENABLED"],
++        "mpesa_shortcode": mpesa["SHORTCODE"],
+     }
+diff --git a/payments/admin.py b/payments/admin.py
+index ec518b9..366b97e 100644
+--- a/payments/admin.py
++++ b/payments/admin.py
+@@ -1,6 +1,22 @@
+ from django.contrib import admin
+ 
+-from .models import MpesaTransaction
++from .models import MpesaConfig, MpesaTransaction
++
++
++@admin.register(MpesaConfig)
++class MpesaConfigAdmin(admin.ModelAdmin):
++    """Kept read-only here: edit M-PESA settings in the management portal, which validates them."""
++
++    exclude = ("consumer_secret", "callback_token")
++
++    def has_add_permission(self, request):
++        return False
++
++    def has_delete_permission(self, request, obj=None):
++        return False
++
++    def has_change_permission(self, request, obj=None):
++        return False
+ 
+ 
+ @admin.register(MpesaTransaction)
+diff --git a/payments/conf.py b/payments/conf.py
+new file mode 100644
+index 0000000..fe7fdbf
+--- /dev/null
++++ b/payments/conf.py
+@@ -0,0 +1,87 @@
++"""Effective M-PESA configuration: values saved in the web interface, with any
++MPESA_* environment variables taking precedence.
++
++    from payments.conf import get_config
++    cfg = get_config()
++    cfg["SHORTCODE"], cfg["ENABLED"], cfg["LOCKED"]
++"""
++import ipaddress
++import re
++
++from django.conf import settings
++
++# config key -> (MpesaConfig field, type)
++FIELDS = {
++    "ACTIVE": ("is_active", bool),
++    "ENVIRONMENT": ("environment", str),
++    "CONSUMER_KEY": ("consumer_key", str),
++    "CONSUMER_SECRET": ("consumer_secret", str),
++    "SHORTCODE": ("shortcode", str),
++    "API_VERSION": ("api_version", str),
++    "RESPONSE_TYPE": ("response_type", str),
++    "CALLBACK_TOKEN": ("callback_token", str),
++    "CALLBACK_BASE_URL": ("callback_base_url", str),
++    "VALIDATE_ACCOUNT": ("validate_account", bool),
++    "ALLOWED_IPS": ("allowed_ips", list),
++    "TRUST_X_FORWARDED_FOR": ("trust_x_forwarded_for", bool),
++    "TIMEOUT": ("timeout", int),
++}
++FIELD_TO_KEY = {field: key for key, (field, _) in FIELDS.items()}
++SECRET_KEYS = {"CONSUMER_SECRET", "CALLBACK_TOKEN"}
++REQUIRED_KEYS = ("CONSUMER_KEY", "CONSUMER_SECRET", "SHORTCODE", "CALLBACK_TOKEN")
++
++
++def parse_ips(value):
++    if isinstance(value, (list, tuple)):
++        items = value
++    else:
++        items = re.split(r"[\s,]+", value or "")
++    return [item.strip() for item in items if item.strip()]
++
++
++def invalid_ips(value):
++    bad = []
++    for item in parse_ips(value):
++        try:
++            ipaddress.ip_address(item)
++        except ValueError:
++            bad.append(item)
++    return bad
++
++
++def _cast(kind, raw):
++    if kind is bool:
++        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
++    if kind is int:
++        try:
++            return int(raw)
++        except (TypeError, ValueError):
++            return 30
++    if kind is list:
++        return parse_ips(raw)
++    return str(raw).strip()
++
++
++def env_overrides():
++    """Values from MPESA_* environment variables (already type-cast)."""
++    raw = getattr(settings, "MPESA_ENV_OVERRIDES", {}) or {}
++    return {key: _cast(FIELDS[key][1], value) for key, value in raw.items() if key in FIELDS}
++
++
++def env_var_name(key):
++    return getattr(settings, "MPESA_ENV_VARS", {}).get(key, f"MPESA_{key}")
++
++
++def get_config():
++    from .models import MpesaConfig
++
++    obj = MpesaConfig.load()
++    cfg = {key: _cast(kind, getattr(obj, field)) if kind is list else getattr(obj, field)
++           for key, (field, kind) in FIELDS.items()}
++    overrides = env_overrides()
++    cfg.update(overrides)
++    cfg["LOCKED"] = set(overrides)
++    cfg["MISSING"] = [key for key in REQUIRED_KEYS if not cfg[key]]
++    # Fully set up and switched on: payments are applied automatically.
++    cfg["ENABLED"] = bool(cfg["ACTIVE"]) and not cfg["MISSING"]
++    return cfg
+diff --git a/payments/daraja.py b/payments/daraja.py
+index 4933447..425ae21 100644
+--- a/payments/daraja.py
++++ b/payments/daraja.py
+@@ -5,23 +5,25 @@
+     daraja.simulate_c2b(100, "254708374149", "AFA-2026-0001")   # sandbox only
+ """
+ import base64
++import hashlib
+ import json
+ import logging
+ import re
+ import urllib.error
+ import urllib.request
+ 
+-from django.conf import settings
+ from django.core.cache import cache
+ from django.urls import reverse
+ 
++from .conf import get_config
++
+ logger = logging.getLogger(__name__)
+ 
+ BASE_URLS = {
+     "sandbox": "https://sandbox.safaricom.co.ke",
+     "production": "https://api.safaricom.co.ke",
+ }
+-TOKEN_CACHE_KEY = "daraja_access_token"
++TOKEN_CACHE_PREFIX = "daraja_access_token"
+ 
+ # Daraja refuses to register callback URLs that contain any of these words.
+ FORBIDDEN_URL_WORDS = ("mpesa", "m-pesa", "safaricom", "exe", "exec", "cmd", "sql", "query")
+@@ -32,24 +34,32 @@ class DarajaError(Exception):
+ 
+ 
+ def config():
+-    return settings.MPESA
++    return get_config()
++
++
++def token_cache_key(cfg=None):
++    """Tokens are cached per environment + consumer key, so changing credentials never reuses an old token."""
++    cfg = cfg or config()
++    digest = hashlib.sha256(f"{cfg['ENVIRONMENT']}:{cfg['CONSUMER_KEY']}".encode()).hexdigest()[:16]
++    return f"{TOKEN_CACHE_PREFIX}:{digest}"
+ 
+ 
+ def base_url():
+     env = config()["ENVIRONMENT"]
+     if env not in BASE_URLS:
+-        raise DarajaError(f"MPESA_ENVIRONMENT must be 'sandbox' or 'production', not {env!r}.")
++        raise DarajaError(f"Environment must be 'sandbox' or 'production', not {env!r}.")
+     return BASE_URLS[env]
+ 
+ 
+ def _request(method, path, payload=None, headers=None):
++    cfg = config()
+     url = base_url() + path
+     data = json.dumps(payload).encode() if payload is not None else None
+     req = urllib.request.Request(url, data=data, method=method, headers={
+         "Content-Type": "application/json", "Accept": "application/json", **(headers or {}),
+     })
+     try:
+-        with urllib.request.urlopen(req, timeout=config()["TIMEOUT"]) as resp:
++        with urllib.request.urlopen(req, timeout=cfg["TIMEOUT"] or 30) as resp:
+             body = resp.read().decode() or "{}"
+     except urllib.error.HTTPError as exc:
+         detail = exc.read().decode(errors="replace")
+@@ -65,20 +75,21 @@ def _request(method, path, payload=None, headers=None):
+ 
+ def get_access_token(force_refresh=False):
+     """OAuth client-credentials token, cached until shortly before it expires."""
++    cfg = config()
+     if not force_refresh:
+-        token = cache.get(TOKEN_CACHE_KEY)
++        token = cache.get(token_cache_key(cfg))
+         if token:
+             return token
+-    key, secret = config()["CONSUMER_KEY"], config()["CONSUMER_SECRET"]
++    key, secret = cfg["CONSUMER_KEY"], cfg["CONSUMER_SECRET"]
+     if not key or not secret:
+-        raise DarajaError("Set MPESA_CONSUMER_KEY and MPESA_CONSUMER_SECRET first.")
++        raise DarajaError("Enter the consumer key and consumer secret in M-PESA settings first.")
+     basic = base64.b64encode(f"{key}:{secret}".encode()).decode()
+     data = _request("GET", "/oauth/v1/generate?grant_type=client_credentials", headers={"Authorization": f"Basic {basic}"})
+     token = data.get("access_token")
+     if not token:
+         raise DarajaError(f"No access_token in Daraja response: {data}")
+     expires = int(data.get("expires_in", 3599))
+-    cache.set(TOKEN_CACHE_KEY, token, max(expires - 60, 60))
++    cache.set(token_cache_key(cfg), token, max(expires - 60, 60))
+     return token
+ 
+ 
+@@ -91,19 +102,20 @@ def _authorised(method, path, payload):
+ # ---------------------------------------------------------------------------
+ def callback_urls(base=None):
+     """Absolute confirmation and validation URLs for this site."""
+-    base = (base or config()["CALLBACK_BASE_URL"]).rstrip("/")
+-    token = config()["CALLBACK_TOKEN"]
++    cfg = config()
++    base = (base or cfg["CALLBACK_BASE_URL"]).rstrip("/")
++    token = cfg["CALLBACK_TOKEN"]
+     if not base:
+-        raise DarajaError("Set MPESA_CALLBACK_BASE_URL (e.g. https://aiforwardafrica.com) or pass --base-url.")
++        raise DarajaError("Enter the public site address (e.g. https://aiforwardafrica.com) in M-PESA settings.")
+     if not token:
+-        raise DarajaError("Set MPESA_CALLBACK_TOKEN to a long random string.")
++        raise DarajaError("No callback token yet. Generate one in M-PESA settings.")
+     return (
+         base + reverse("payments:c2b_confirmation", args=[token]),
+         base + reverse("payments:c2b_validation", args=[token]),
+     )
+ 
+ 
+-def check_callback_url(url):
++def check_callback_url(url, environment=None):
+     """Raise DarajaError if Daraja would reject this URL."""
+     lowered = url.lower()
+     bad = [w for w in FORBIDDEN_URL_WORDS if w in lowered]
+@@ -112,7 +124,7 @@ def check_callback_url(url):
+             f"Daraja rejects callback URLs containing {', '.join(repr(b) for b in bad)}: {url}\n"
+             "Change the domain/path or generate a new MPESA_CALLBACK_TOKEN."
+         )
+-    if config()["ENVIRONMENT"] == "production" and not url.startswith("https://"):
++    if (environment or config()["ENVIRONMENT"]) == "production" and not url.startswith("https://"):
+         raise DarajaError("Production callback URLs must use HTTPS.")
+     if re.search(r"//(localhost|127\.|0\.0\.0\.0)", lowered):
+         raise DarajaError("Safaricom cannot reach localhost. Use your public domain (or a tunnel in sandbox).")
+@@ -132,8 +144,10 @@ def register_c2b_urls(confirmation_url=None, validation_url=None, response_type=
+         "ConfirmationURL": confirmation_url,
+         "ValidationURL": validation_url,
+     }
++    if not payload["ShortCode"]:
++        raise DarajaError("Enter your Paybill number in M-PESA settings first.")
+     if payload["ResponseType"] not in ("Completed", "Cancelled"):
+-        raise DarajaError("MPESA_RESPONSE_TYPE must be 'Completed' or 'Cancelled'.")
++        raise DarajaError("Response type must be 'Completed' or 'Cancelled'.")
+     return _authorised("POST", f"/mpesa/c2b/{config()['API_VERSION']}/registerurl", payload)
+ 
+ 
+diff --git a/payments/forms.py b/payments/forms.py
+new file mode 100644
+index 0000000..c3c53ad
+--- /dev/null
++++ b/payments/forms.py
+@@ -0,0 +1,109 @@
++from django import forms
++from django.urls import reverse
++
++from . import daraja
++from .conf import FIELD_TO_KEY, SECRET_KEYS, env_overrides, env_var_name, invalid_ips
++from .models import MpesaConfig
++
++
++class MpesaConfigForm(forms.ModelForm):
++    """M-PESA settings form. The consumer secret is write-only: leave it blank to keep the saved one."""
++
++    consumer_secret = forms.CharField(
++        label="Consumer secret", required=False, strip=True,
++        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
++    )
++
++    class Meta:
++        model = MpesaConfig
++        fields = [
++            "is_active", "environment", "consumer_key", "consumer_secret", "shortcode", "api_version",
++            "response_type", "callback_base_url", "validate_account", "allowed_ips", "trust_x_forwarded_for", "timeout",
++        ]
++        widgets = {
++            "allowed_ips": forms.Textarea(attrs={"rows": 3, "placeholder": "196.201.214.200\n196.201.214.206"}),
++            "consumer_key": forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
++            "shortcode": forms.TextInput(attrs={"inputmode": "numeric", "placeholder": "e.g. 600984"}),
++            "callback_base_url": forms.URLInput(attrs={"placeholder": "https://aiforwardafrica.com"}),
++        }
++
++    SECTIONS = [
++        ("Daraja app credentials", "From your app on the Daraja developer portal.",
++         ["environment", "consumer_key", "consumer_secret"]),
++        ("Paybill", "Students pay this Paybill with their Student ID as the account number.",
++         ["shortcode", "api_version", "response_type"]),
++        ("Callbacks", "Where Safaricom sends payment confirmations.",
++         ["callback_base_url", "validate_account"]),
++        ("Security", "Daraja callbacks aren't signed. The secret token in the URL protects them; an IP allow-list adds a second check.",
++         ["allowed_ips", "trust_x_forwarded_for", "timeout"]),
++    ]
++
++    def __init__(self, *args, request=None, **kwargs):
++        super().__init__(*args, **kwargs)
++        self.request = request
++        self.has_saved_secret = bool(self.instance.consumer_secret)
++        self.fields["consumer_secret"].help_text = (
++            "A secret is saved. Leave blank to keep it, or type a new one to replace it."
++            if self.has_saved_secret else "Required before you can connect to Daraja."
++        )
++        # Needed to go live, but saving a half-finished setup is allowed, so don't label them "optional".
++        for name in ("consumer_key", "consumer_secret", "shortcode"):
++            self.fields[name].hide_optional = True
++        overrides = env_overrides()
++        self.locked = {}
++        for name, field in self.fields.items():
++            key = FIELD_TO_KEY.get(name)
++            if key in overrides:
++                field.disabled = True
++                field.required = False
++                shown = "hidden" if key in SECRET_KEYS else overrides[key]
++                field.help_text = f"Set on the server by {env_var_name(key)} ({shown}). Change it there."
++                self.locked[name] = env_var_name(key)
++
++    def clean_consumer_secret(self):
++        value = self.cleaned_data.get("consumer_secret", "")
++        return value or self.instance.consumer_secret  # blank keeps the saved secret
++
++    def clean_shortcode(self):
++        value = (self.cleaned_data.get("shortcode") or "").strip()
++        if value and not value.isdigit():
++            raise forms.ValidationError("The Paybill number should contain digits only.")
++        return value
++
++    def clean_allowed_ips(self):
++        value = self.cleaned_data.get("allowed_ips", "")
++        bad = invalid_ips(value)
++        if bad:
++            raise forms.ValidationError(f"Not valid IP addresses: {', '.join(bad)}")
++        return value
++
++    def clean_callback_base_url(self):
++        return (self.cleaned_data.get("callback_base_url") or "").rstrip("/")
++
++    def clean(self):
++        cleaned = super().clean()
++        overrides = env_overrides()
++
++        def effective(name):
++            key = FIELD_TO_KEY[name]
++            return overrides[key] if key in overrides else cleaned.get(name)
++
++        if effective("is_active"):
++            missing = [self.fields[n].label for n in ("consumer_key", "consumer_secret", "shortcode") if not effective(n)]
++            if missing:
++                self.add_error("is_active", f"Fill in {', '.join(missing)} before switching automatic confirmation on.")
++
++        base = effective("callback_base_url")
++        if base:
++            url = base + reverse("payments:c2b_confirmation", args=[self.instance.callback_token or "token"])
++            try:
++                daraja.check_callback_url(url, environment=effective("environment"))
++            except daraja.DarajaError as exc:
++                self.add_error("callback_base_url", str(exc).split("\n")[0])
++        return cleaned
++
++
++class SimulateForm(forms.Form):
++    account = forms.CharField(label="Account number", initial="AFA-2026-0001", max_length=40)
++    amount = forms.IntegerField(min_value=1, max_value=150000, initial=1)
++    phone = forms.CharField(label="Test phone (MSISDN)", initial="254708374149", max_length=15)
+diff --git a/payments/management/commands/mpesa_register_urls.py b/payments/management/commands/mpesa_register_urls.py
+index 1d174a7..6dae571 100644
+--- a/payments/management/commands/mpesa_register_urls.py
++++ b/payments/management/commands/mpesa_register_urls.py
+@@ -1,23 +1,24 @@
+ """Register this site's C2B confirmation/validation URLs with Safaricom.
+ 
+-    python manage.py mpesa_register_urls                         # uses MPESA_CALLBACK_BASE_URL
++    python manage.py mpesa_register_urls                         # uses the site address from M-PESA settings
+     python manage.py mpesa_register_urls --base-url https://abc.trycloudflare.com
+     python manage.py mpesa_register_urls --dry-run               # just print the URLs
+ 
+ In production this is a one-time call per shortcode. To change the URLs later,
+ delete them under URL Management on the Daraja portal, then run this again.
+ """
+-from django.conf import settings
+ from django.core.management.base import BaseCommand, CommandError
+ 
+ from payments import daraja
++from payments.conf import get_config
++from payments.models import MpesaConfig
+ 
+ 
+ class Command(BaseCommand):
+     help = "Register C2B confirmation and validation URLs with Safaricom Daraja."
+ 
+     def add_arguments(self, parser):
+-        parser.add_argument("--base-url", help="Public HTTPS address of this site (overrides MPESA_CALLBACK_BASE_URL).")
++        parser.add_argument("--base-url", help="Public HTTPS address of this site (overrides the saved site address).")
+         parser.add_argument("--response-type", choices=["Completed", "Cancelled"],
+                             help="What M-PESA does if the validation URL can't be reached.")
+         parser.add_argument("--dry-run", action="store_true", help="Print the URLs without calling Daraja.")
+@@ -30,7 +31,7 @@ class Command(BaseCommand):
+         except daraja.DarajaError as exc:
+             raise CommandError(str(exc))
+ 
+-        cfg = settings.MPESA
++        cfg = get_config()
+         self.stdout.write(f"Environment:      {cfg['ENVIRONMENT']}\nShortcode:        {cfg['SHORTCODE'] or '(not set)'}")
+         self.stdout.write(f"Confirmation URL: {confirmation}\nValidation URL:   {validation}")
+         if opts["dry_run"]:
+@@ -40,4 +41,5 @@ class Command(BaseCommand):
+             result = daraja.register_c2b_urls(confirmation, validation, opts.get("response_type"))
+         except daraja.DarajaError as exc:
+             raise CommandError(str(exc))
++        MpesaConfig.load().record_registration(confirmation, validation, result)
+         self.stdout.write(self.style.SUCCESS(f"Daraja response: {result}"))
+diff --git a/payments/migrations/0002_mpesa_config.py b/payments/migrations/0002_mpesa_config.py
+new file mode 100644
+index 0000000..cbdf4ee
+--- /dev/null
++++ b/payments/migrations/0002_mpesa_config.py
+@@ -0,0 +1,154 @@
++# Generated by Django 5.2.20 on 2026-12-19 06:29
++
++import django.db.models.deletion
++import payments.models
++from django.conf import settings
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("payments", "0001_initial"),
++        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
++    ]
++
++    operations = [
++        migrations.CreateModel(
++            name="MpesaConfig",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                (
++                    "is_active",
++                    models.BooleanField(
++                        default=False,
++                        help_text="When on, payments Safaricom confirms are applied to enrolments automatically.",
++                        verbose_name="Automatic confirmation",
++                    ),
++                ),
++                (
++                    "environment",
++                    models.CharField(
++                        choices=[
++                            ("sandbox", "Sandbox (testing)"),
++                            ("production", "Production (live money)"),
++                        ],
++                        default="sandbox",
++                        max_length=20,
++                    ),
++                ),
++                ("consumer_key", models.CharField(blank=True, max_length=200)),
++                ("consumer_secret", models.CharField(blank=True, max_length=200)),
++                (
++                    "shortcode",
++                    models.CharField(
++                        blank=True, max_length=20, verbose_name="Paybill number"
++                    ),
++                ),
++                (
++                    "api_version",
++                    models.CharField(
++                        choices=[
++                            ("v2", "v2 (payer phone masked, recommended)"),
++                            ("v1", "v1"),
++                        ],
++                        default="v2",
++                        max_length=4,
++                        verbose_name="C2B API version",
++                    ),
++                ),
++                (
++                    "response_type",
++                    models.CharField(
++                        choices=[
++                            ("Completed", "Completed: accept the payment"),
++                            ("Cancelled", "Cancelled: refuse the payment"),
++                        ],
++                        default="Completed",
++                        max_length=12,
++                        verbose_name="If the validation URL can't be reached",
++                    ),
++                ),
++                (
++                    "callback_token",
++                    models.CharField(
++                        default=payments.models.new_callback_token, max_length=64
++                    ),
++                ),
++                (
++                    "callback_base_url",
++                    models.URLField(
++                        blank=True,
++                        help_text="e.g. https://aiforwardafrica.com. Leave blank to use the address you're browsing on.",
++                        verbose_name="Public site address",
++                    ),
++                ),
++                (
++                    "validate_account",
++                    models.BooleanField(
++                        default=False,
++                        help_text="Only works once Safaricom enables external validation on your Paybill.",
++                        verbose_name="Reject unknown account numbers",
++                    ),
++                ),
++                (
++                    "allowed_ips",
++                    models.TextField(
++                        blank=True,
++                        help_text="One IP per line (or comma separated). Leave empty to accept callbacks from any IP.",
++                        verbose_name="Allowed callback IPs",
++                    ),
++                ),
++                (
++                    "trust_x_forwarded_for",
++                    models.BooleanField(
++                        default=False,
++                        help_text="Tick when Nginx or a load balancer sits in front of Django.",
++                        verbose_name="Behind a proxy (trust X-Forwarded-For)",
++                    ),
++                ),
++                (
++                    "timeout",
++                    models.PositiveSmallIntegerField(
++                        default=30, verbose_name="Request timeout (seconds)"
++                    ),
++                ),
++                ("last_check_at", models.DateTimeField(blank=True, null=True)),
++                ("last_check_ok", models.BooleanField(null=True)),
++                ("last_check_message", models.TextField(blank=True)),
++                ("registered_at", models.DateTimeField(blank=True, null=True)),
++                (
++                    "registered_confirmation_url",
++                    models.URLField(blank=True, max_length=300),
++                ),
++                (
++                    "registered_validation_url",
++                    models.URLField(blank=True, max_length=300),
++                ),
++                ("register_response", models.TextField(blank=True)),
++                ("updated_at", models.DateTimeField(auto_now=True)),
++                (
++                    "updated_by",
++                    models.ForeignKey(
++                        blank=True,
++                        null=True,
++                        on_delete=django.db.models.deletion.SET_NULL,
++                        related_name="+",
++                        to=settings.AUTH_USER_MODEL,
++                    ),
++                ),
++            ],
++            options={
++                "verbose_name": "M-PESA settings",
++                "verbose_name_plural": "M-PESA settings",
++            },
++        ),
++    ]
+diff --git a/payments/models.py b/payments/models.py
+index 6049325..176d965 100644
+--- a/payments/models.py
++++ b/payments/models.py
+@@ -1,5 +1,113 @@
++import secrets
++
+ from django.conf import settings
++from django.core.cache import cache
+ from django.db import models
++from django.utils import timezone
++
++
++def new_callback_token():
++    # Hex only, so the token can never contain a word Daraja bans in callback URLs.
++    return secrets.token_hex(24)
++
++
++class MpesaConfig(models.Model):
++    """Daraja C2B settings edited in the management portal (single row)."""
++
++    CACHE_KEY = "mpesa_config"
++
++    class Environment(models.TextChoices):
++        SANDBOX = "sandbox", "Sandbox (testing)"
++        PRODUCTION = "production", "Production (live money)"
++
++    class ApiVersion(models.TextChoices):
++        V2 = "v2", "v2 (payer phone masked, recommended)"
++        V1 = "v1", "v1"
++
++    class ResponseType(models.TextChoices):
++        COMPLETED = "Completed", "Completed: accept the payment"
++        CANCELLED = "Cancelled", "Cancelled: refuse the payment"
++
++    is_active = models.BooleanField(
++        "Automatic confirmation", default=False,
++        help_text="When on, payments Safaricom confirms are applied to enrolments automatically.",
++    )
++    environment = models.CharField(max_length=20, choices=Environment.choices, default=Environment.SANDBOX)
++    consumer_key = models.CharField(max_length=200, blank=True)
++    consumer_secret = models.CharField(max_length=200, blank=True)
++    shortcode = models.CharField("Paybill number", max_length=20, blank=True)
++    api_version = models.CharField("C2B API version", max_length=4, choices=ApiVersion.choices, default=ApiVersion.V2)
++    response_type = models.CharField(
++        "If the validation URL can't be reached", max_length=12, choices=ResponseType.choices,
++        default=ResponseType.COMPLETED,
++    )
++    callback_token = models.CharField(max_length=64, default=new_callback_token)
++    callback_base_url = models.URLField(
++        "Public site address", blank=True,
++        help_text="e.g. https://aiforwardafrica.com. Leave blank to use the address you're browsing on.",
++    )
++    validate_account = models.BooleanField(
++        "Reject unknown account numbers", default=False,
++        help_text="Only works once Safaricom enables external validation on your Paybill.",
++    )
++    allowed_ips = models.TextField(
++        "Allowed callback IPs", blank=True,
++        help_text="One IP per line (or comma separated). Leave empty to accept callbacks from any IP.",
++    )
++    trust_x_forwarded_for = models.BooleanField(
++        "Behind a proxy (trust X-Forwarded-For)", default=False,
++        help_text="Tick when Nginx or a load balancer sits in front of Django.",
++    )
++    timeout = models.PositiveSmallIntegerField("Request timeout (seconds)", default=30)
++
++    # Status of the last checks run from the settings page
++    last_check_at = models.DateTimeField(null=True, blank=True)
++    last_check_ok = models.BooleanField(null=True)
++    last_check_message = models.TextField(blank=True)
++    registered_at = models.DateTimeField(null=True, blank=True)
++    registered_confirmation_url = models.URLField(max_length=300, blank=True)
++    registered_validation_url = models.URLField(max_length=300, blank=True)
++    register_response = models.TextField(blank=True)
++
++    updated_at = models.DateTimeField(auto_now=True)
++    updated_by = models.ForeignKey(
++        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
++    )
++
++    class Meta:
++        verbose_name = "M-PESA settings"
++        verbose_name_plural = "M-PESA settings"
++
++    def __str__(self):
++        return "M-PESA settings"
++
++    def save(self, *args, **kwargs):
++        self.pk = 1
++        super().save(*args, **kwargs)
++        cache.delete(self.CACHE_KEY)
++
++    def delete(self, *args, **kwargs):
++        pass  # never deleted
++
++    @classmethod
++    def load(cls):
++        obj = cache.get(cls.CACHE_KEY)
++        if obj is None:
++            obj, _ = cls.objects.get_or_create(pk=1)
++            cache.set(cls.CACHE_KEY, obj, 300)
++        return obj
++
++    def record_check(self, ok, message):
++        self.last_check_at, self.last_check_ok, self.last_check_message = timezone.now(), ok, str(message)[:2000]
++        self.save(update_fields=["last_check_at", "last_check_ok", "last_check_message"])
++
++    def record_registration(self, confirmation_url, validation_url, response):
++        self.registered_at = timezone.now()
++        self.registered_confirmation_url = confirmation_url
++        self.registered_validation_url = validation_url
++        self.register_response = str(response)[:2000]
++        self.save(update_fields=["registered_at", "registered_confirmation_url", "registered_validation_url",
++                                 "register_response"])
+ 
+ 
+ class MpesaTransaction(models.Model):
+@@ -14,6 +122,7 @@ class MpesaTransaction(models.Model):
+         IGNORED = "ignored", "Ignored"
+ 
+     APPLIED = (Status.MATCHED, Status.PARTIAL, Status.OVERPAID)
++    NEEDS_REVIEW = (Status.RECEIVED, Status.UNMATCHED)
+ 
+     trans_id = models.CharField("M-PESA receipt", max_length=30, unique=True)
+     transaction_type = models.CharField(max_length=40, blank=True)
+diff --git a/payments/tests.py b/payments/tests.py
+index 5790a10..82aa447 100644
+--- a/payments/tests.py
++++ b/payments/tests.py
+@@ -14,15 +14,23 @@ from learning.models import Enrollment
+ from services.models import Service
+ 
+ from . import daraja, services
+-from .models import MpesaTransaction
++from .models import MpesaConfig, MpesaTransaction
+ 
+ TOKEN = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+-MPESA = {
+-    "ENVIRONMENT": "sandbox", "CONSUMER_KEY": "key", "CONSUMER_SECRET": "secret", "SHORTCODE": "600984",
+-    "API_VERSION": "v2", "RESPONSE_TYPE": "Completed", "CALLBACK_TOKEN": TOKEN,
+-    "CALLBACK_BASE_URL": "https://aiforwardafrica.com", "VALIDATE_ACCOUNT": False, "ALLOWED_IPS": [],
+-    "TRUST_X_FORWARDED_FOR": False, "TIMEOUT": 5,
+-}
++DEFAULTS = dict(
++    is_active=True, environment="sandbox", consumer_key="key", consumer_secret="secret", shortcode="600984",
++    api_version="v2", response_type="Completed", callback_token=TOKEN, callback_base_url="https://aiforwardafrica.com",
++    validate_account=False, allowed_ips="", trust_x_forwarded_for=False, timeout=5,
++)
++
++
++def configure(**changes):
++    """Save M-PESA settings the way the web form does (single row, cache cleared on save)."""
++    obj = MpesaConfig.objects.filter(pk=1).first() or MpesaConfig()
++    for key, value in {**DEFAULTS, **changes}.items():
++        setattr(obj, key, value)
++    obj.save()
++    return obj
+ 
+ 
+ def payload(trans_id="SLK4H7XQ2P", amount="3500.00", account="AFA-2026-0001", **extra):
+@@ -35,7 +43,7 @@ def payload(trans_id="SLK4H7XQ2P", amount="3500.00", account="AFA-2026-0001", **
+     return data
+ 
+ 
+-@override_settings(MPESA=MPESA, MPESA_ENABLED=True, STUDENT_ID_PREFIX="AFA")
++@override_settings(STUDENT_ID_PREFIX="AFA", MPESA_ENV_OVERRIDES={})
+ class C2BCallbackTests(TestCase):
+     @classmethod
+     def setUpTestData(cls):
+@@ -45,6 +53,8 @@ class C2BCallbackTests(TestCase):
+         cls.admin = User.objects.create_superuser(email="admin@example.com", password="x", full_name="Admin")
+ 
+     def setUp(self):
++        cache.clear()
++        configure()
+         self.user = User.objects.create_user(email="amina@example.com", password="x", full_name="Amina Kamau")
+         self.profile = StudentProfile.objects.create(user=self.user, status="approved")
+         self.profile.student_id = "AFA-2026-0001"
+@@ -125,13 +135,13 @@ class C2BCallbackTests(TestCase):
+         self.assertFalse(MpesaTransaction.objects.exists())
+ 
+     def test_ip_allow_list(self):
+-        with override_settings(MPESA={**MPESA, "ALLOWED_IPS": ["196.201.214.200"]}):
+-            self.assertEqual(self.confirm(payload(), REMOTE_ADDR="10.0.0.1").status_code, 403)
+-            self.assertEqual(self.confirm(payload(), REMOTE_ADDR="196.201.214.200").status_code, 200)
+-        with override_settings(MPESA={**MPESA, "ALLOWED_IPS": ["196.201.214.200"], "TRUST_X_FORWARDED_FOR": True}):
+-            ok = self.confirm(payload(trans_id="XFF0000001"), REMOTE_ADDR="127.0.0.1",
+-                              HTTP_X_FORWARDED_FOR="196.201.214.200, 10.0.0.2")
+-            self.assertEqual(ok.status_code, 200)
++        configure(allowed_ips="196.201.214.200\n196.201.214.206")
++        self.assertEqual(self.confirm(payload(), REMOTE_ADDR="10.0.0.1").status_code, 403)
++        self.assertEqual(self.confirm(payload(), REMOTE_ADDR="196.201.214.200").status_code, 200)
++        configure(allowed_ips="196.201.214.200, 196.201.214.206", trust_x_forwarded_for=True)
++        ok = self.confirm(payload(trans_id="XFF0000001"), REMOTE_ADDR="127.0.0.1",
++                          HTTP_X_FORWARDED_FOR="196.201.214.206, 10.0.0.2")
++        self.assertEqual(ok.status_code, 200)
+ 
+     def test_unmatched_payment_then_admin_assigns(self):
+         self.confirm(payload(account="WRONG123"))
+@@ -193,9 +203,9 @@ class C2BCallbackTests(TestCase):
+         url = reverse("payments:c2b_validation", args=[TOKEN])
+         post = lambda data: self.client.post(url, json.dumps(data), content_type="application/json").json()
+         self.assertEqual(post(payload(account="nobody"))["ResultCode"], "0")  # checking off: accept all
+-        with override_settings(MPESA={**MPESA, "VALIDATE_ACCOUNT": True}):
+-            self.assertEqual(post(payload(account="nobody"))["ResultCode"], "C2B00012")
+-            self.assertEqual(post(payload(account="AFA20260001"))["ResultCode"], "0")
++        configure(validate_account=True)
++        self.assertEqual(post(payload(account="nobody"))["ResultCode"], "C2B00012")
++        self.assertEqual(post(payload(account="AFA20260001"))["ResultCode"], "0")
+         self.assertFalse(MpesaTransaction.objects.exists())  # validation never records a payment
+ 
+     def test_learner_page_shows_paybill_and_balance(self):
+@@ -208,10 +218,11 @@ class C2BCallbackTests(TestCase):
+         self.assertContains(page, "confirmed automatically")
+ 
+ 
+-@override_settings(MPESA=MPESA)
++@override_settings(MPESA_ENV_OVERRIDES={})
+ class DarajaClientTests(TestCase):
+     def setUp(self):
+         cache.clear()
++        configure()
+ 
+     def fake_urlopen(self, responses, calls):
+         class Resp:
+@@ -242,19 +253,19 @@ class DarajaClientTests(TestCase):
+         self.assertEqual(body["ResponseType"], "Completed")
+         self.assertEqual(body["ConfirmationURL"], f"https://aiforwardafrica.com/payments/c2b/{TOKEN}/confirmation/")
+         self.assertEqual(body["ValidationURL"], f"https://aiforwardafrica.com/payments/c2b/{TOKEN}/validation/")
+-        self.assertEqual(cache.get(daraja.TOKEN_CACHE_KEY), "tok")
++        self.assertEqual(cache.get(daraja.token_cache_key()), "tok")
+ 
+     def test_simulate_payload_and_production_guard(self):
+         calls = []
+-        cache.set(daraja.TOKEN_CACHE_KEY, "tok")
++        cache.set(daraja.token_cache_key(), "tok")
+         with mock.patch("urllib.request.urlopen", self.fake_urlopen([{"ResponseCode": "0"}], calls)):
+             daraja.simulate_c2b(3500, "254708374149", "AFA-2026-0001")
+         body = json.loads(calls[0].data)
+         self.assertEqual(body, {"ShortCode": "600984", "CommandID": "CustomerPayBillOnline", "Amount": 3500,
+                                 "Msisdn": "254708374149", "BillRefNumber": "AFA-2026-0001"})
+-        with override_settings(MPESA={**MPESA, "ENVIRONMENT": "production"}):
+-            with self.assertRaises(daraja.DarajaError):
+-                daraja.simulate_c2b(1, "254708374149", "x")
++        configure(environment="production")
++        with self.assertRaises(daraja.DarajaError):
++            daraja.simulate_c2b(1, "254708374149", "x")
+ 
+     def test_forbidden_callback_urls(self):
+         for bad in ("https://mpesa.example.com/payments/c2b/x/confirmation/",
+@@ -262,9 +273,8 @@ class DarajaClientTests(TestCase):
+                     "https://localhost:8000/payments/c2b/x/confirmation/"):
+             with self.assertRaises(daraja.DarajaError):
+                 daraja.check_callback_url(bad)
+-        with override_settings(MPESA={**MPESA, "ENVIRONMENT": "production"}):
+-            with self.assertRaises(daraja.DarajaError):
+-                daraja.check_callback_url("http://example.com/payments/c2b/x/confirmation/")
++        with self.assertRaises(daraja.DarajaError):
++            daraja.check_callback_url("http://example.com/payments/c2b/x/confirmation/", environment="production")
+         daraja.check_callback_url("https://aiforwardafrica.com/payments/c2b/abc123/confirmation/")
+ 
+     def test_http_error_becomes_daraja_error(self):
+@@ -280,3 +290,140 @@ class DarajaClientTests(TestCase):
+         out = StringIO()
+         call_command("mpesa_register_urls", "--dry-run", "--base-url", "https://abc.example.org", stdout=out)
+         self.assertIn(f"https://abc.example.org/payments/c2b/{TOKEN}/confirmation/", out.getvalue())
++
++
++@override_settings(MPESA_ENV_OVERRIDES={})
++class WebSettingsTests(TestCase):
++    """The M-PESA configuration is managed from Management portal -> M-PESA -> Settings."""
++
++    @classmethod
++    def setUpTestData(cls):
++        call_command("seed_site", verbosity=0)
++        cls.owner = User.objects.create_superuser(email="owner@example.com", password="x", full_name="Owner")
++        cls.staff = User.objects.create_user(email="staff@example.com", password="x", full_name="Staff", is_staff=True)
++
++    def setUp(self):
++        cache.clear()
++        self.client.force_login(self.owner)
++        self.url = reverse("portal:mpesa_settings")
++
++    def form_data(self, **changes):
++        data = {
++            "environment": "sandbox", "consumer_key": "ck_live", "consumer_secret": "cs_live", "shortcode": "600984",
++            "api_version": "v2", "response_type": "Completed", "callback_base_url": "https://aiforwardafrica.com/",
++            "allowed_ips": "", "timeout": "30",
++        }
++        data.update(changes)
++        return {k: v for k, v in data.items() if v is not None}
++
++    def test_defaults_and_auto_generated_token(self):
++        page = self.client.get(self.url)
++        self.assertEqual(page.status_code, 200)
++        cfg = MpesaConfig.load()
++        self.assertEqual(len(cfg.callback_token), 48)
++        self.assertFalse(cfg.is_active)
++        self.assertContains(page, "Setup checklist")
++        self.assertContains(page, "/payments/c2b/")
++        self.assertNotContains(page, cfg.callback_token)  # token is shortened on screen
++
++    def test_save_settings_and_secret_is_write_only(self):
++        response = self.client.post(self.url, self.form_data(is_active="on"))
++        self.assertRedirects(response, self.url)
++        cfg = MpesaConfig.objects.get()
++        self.assertEqual((cfg.consumer_key, cfg.consumer_secret, cfg.shortcode), ("ck_live", "cs_live", "600984"))
++        self.assertEqual(cfg.callback_base_url, "https://aiforwardafrica.com")  # trailing slash removed
++        self.assertEqual(cfg.updated_by, self.owner)
++        self.assertNotContains(self.client.get(self.url), "cs_live")
++        # Blank secret keeps the saved one
++        self.client.post(self.url, self.form_data(consumer_secret="", shortcode="174379", is_active="on"))
++        cfg.refresh_from_db()
++        self.assertEqual((cfg.consumer_secret, cfg.shortcode), ("cs_live", "174379"))
++        from .conf import get_config
++        self.assertTrue(get_config()["ENABLED"])
++
++    def test_validation_errors(self):
++        r = self.client.post(self.url, self.form_data(consumer_key="", is_active="on"))
++        self.assertContains(r, "before switching automatic confirmation on")
++        r = self.client.post(self.url, self.form_data(shortcode="60-0984"))
++        self.assertContains(r, "digits only")
++        r = self.client.post(self.url, self.form_data(allowed_ips="196.201.214.200\nnot-an-ip"))
++        self.assertContains(r, "not-an-ip")
++        r = self.client.post(self.url, self.form_data(callback_base_url="https://pay.safaricom-partner.co.ke"))
++        self.assertContains(r, "Daraja rejects callback URLs")
++        r = self.client.post(self.url, self.form_data(environment="production", callback_base_url="http://aiforwardafrica.com"))
++        self.assertContains(r, "must use HTTPS")
++        self.assertFalse(MpesaConfig.objects.filter(consumer_key="ck_live").exists())
++
++    def test_only_superusers(self):
++        self.client.force_login(self.staff)
++        self.assertRedirects(self.client.get(self.url), reverse("portal:overview"))
++        self.client.post(reverse("portal:mpesa_settings_action"), {"action": "regenerate_token"})
++        self.assertEqual(self.client.get(reverse("portal:mpesa")).status_code, 200)  # staff still see payments
++
++    def test_env_variable_overrides_and_locks_field(self):
++        configure(shortcode="600984")
++        with self.settings(MPESA_ENV_OVERRIDES={"SHORTCODE": "777777", "CONSUMER_SECRET": "from-env"}):
++            from .conf import get_config
++            cfg = get_config()
++            self.assertEqual((cfg["SHORTCODE"], cfg["CONSUMER_SECRET"]), ("777777", "from-env"))
++            self.assertEqual(cfg["LOCKED"], {"SHORTCODE", "CONSUMER_SECRET"})
++            page = self.client.get(self.url)
++            self.assertContains(page, "Set on the server by MPESA_SHORTCODE (777777)")
++            self.assertContains(page, "MPESA_CONSUMER_SECRET (hidden)")
++            self.assertNotContains(page, "from-env")
++            self.client.post(self.url, self.form_data(shortcode="111111", is_active="on"))
++            self.assertEqual(MpesaConfig.objects.get().shortcode, "600984")  # locked field not overwritten
++
++    def test_regenerate_token(self):
++        old = configure().callback_token
++        self.client.post(reverse("portal:mpesa_settings_action"), {"action": "regenerate_token"})
++        new = MpesaConfig.objects.get().callback_token
++        self.assertNotEqual(old, new)
++        self.assertEqual(self.client.post(reverse("payments:c2b_confirmation", args=[old]), "{}",
++                                          content_type="application/json").status_code, 403)
++
++    def test_test_connection_and_register_record_status(self):
++        configure(is_active=True)
++        with mock.patch.object(daraja, "get_access_token", return_value="tok"):
++            self.client.post(reverse("portal:mpesa_settings_action"), {"action": "test"})
++        cfg = MpesaConfig.objects.get()
++        self.assertTrue(cfg.last_check_ok)
++        with mock.patch.object(daraja, "get_access_token", side_effect=daraja.DarajaError("Invalid credentials")):
++            self.client.post(reverse("portal:mpesa_settings_action"), {"action": "test"})
++        cfg.refresh_from_db()
++        self.assertFalse(cfg.last_check_ok)
++        self.assertIn("Invalid credentials", cfg.last_check_message)
++
++        with mock.patch.object(daraja, "register_c2b_urls", return_value={"ResponseCode": "0", "ResponseDescription": "Success"}) as reg:
++            response = self.client.post(reverse("portal:mpesa_settings_action"), {"action": "register"}, follow=True)
++        confirmation_url, validation_url = reg.call_args.args
++        self.assertEqual(confirmation_url, f"https://aiforwardafrica.com/payments/c2b/{TOKEN}/confirmation/")
++        cfg.refresh_from_db()
++        self.assertEqual((cfg.registered_confirmation_url, cfg.registered_validation_url), (confirmation_url, validation_url))
++        self.assertContains(response, "URLs registered with Safaricom")
++        self.assertContains(response, "Registered ")  # checklist step done
++
++    def test_simulate_action(self):
++        configure()
++        with mock.patch.object(daraja, "simulate_c2b", return_value={"ResponseDescription": "Accept the service request successfully."}) as sim:
++            self.client.post(reverse("portal:mpesa_settings_action"),
++                             {"action": "simulate", "account": "AFA-2026-0001", "amount": "50", "phone": "254708374149"})
++        sim.assert_called_once_with(50, "254708374149", "AFA-2026-0001")
++
++    def test_switched_off_records_but_does_not_apply(self):
++        configure(is_active=False)
++        user = User.objects.create_user(email="s@example.com", password="x", full_name="S")
++        profile = StudentProfile.objects.create(user=user, status="approved")
++        lvl1 = Service.objects.get(code="LVL-1")
++        e = Enrollment.objects.create(student=user, service=lvl1, amount_due=lvl1.fee, status="active")
++        self.client.post(reverse("payments:c2b_confirmation", args=[TOKEN]),
++                         json.dumps(payload(account=profile.student_id)), content_type="application/json")
++        tx = MpesaTransaction.objects.get()
++        self.assertEqual(tx.status, "received")
++        e.refresh_from_db()
++        self.assertEqual(e.payment_status, "unpaid")
++        page = self.client.get(reverse("portal:mpesa"))
++        self.assertContains(page, "Automatic confirmation is off")
++        # Students aren't told payments are automatic while it's off
++        self.client.force_login(user)
++        self.assertNotContains(self.client.get(e.get_absolute_url()), "confirmed automatically")
+diff --git a/payments/views.py b/payments/views.py
+index 1192249..60efced 100644
+--- a/payments/views.py
++++ b/payments/views.py
+@@ -1,18 +1,20 @@
+ """Endpoints Safaricom calls for C2B payments.
+ 
+-Both URLs contain MPESA_CALLBACK_TOKEN, and requests can also be limited to
+-Safaricom's IP addresses with MPESA_ALLOWED_IPS. Daraja does not sign callbacks.
++Both URLs contain the secret callback token from M-PESA settings, and requests
++can also be limited to Safaricom's IP addresses. Daraja does not sign callbacks.
++When automatic confirmation is switched off, payments are still recorded but
++left for an administrator to apply.
+ """
+ import json
+ import logging
+ 
+-from django.conf import settings
+ from django.http import HttpResponseForbidden, JsonResponse
+ from django.utils.crypto import constant_time_compare
+ from django.views.decorators.csrf import csrf_exempt
+ from django.views.decorators.http import require_POST
+ 
+ from . import services
++from .conf import get_config
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -21,21 +23,21 @@ REJECT_ACCOUNT = {"ResultCode": "C2B00012", "ResultDesc": "Rejected"}  # Invalid
+ REJECT_OTHER = {"ResultCode": "C2B00016", "ResultDesc": "Rejected"}
+ 
+ 
+-def _client_ip(request):
+-    if settings.MPESA["TRUST_X_FORWARDED_FOR"]:
++def _client_ip(request, cfg):
++    if cfg["TRUST_X_FORWARDED_FOR"]:
+         forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+         if forwarded:
+             return forwarded.split(",")[0].strip()
+     return request.META.get("REMOTE_ADDR", "")
+ 
+ 
+-def _authorised(request, token):
+-    expected = settings.MPESA["CALLBACK_TOKEN"]
++def _authorised(request, token, cfg):
++    expected = cfg["CALLBACK_TOKEN"]
+     if not expected or not constant_time_compare(token, expected):
+         return False
+-    allowed = settings.MPESA["ALLOWED_IPS"]
+-    if allowed and _client_ip(request) not in allowed:
+-        logger.warning("Rejected M-PESA callback from unlisted IP %s", _client_ip(request))
++    allowed = cfg["ALLOWED_IPS"]
++    if allowed and _client_ip(request, cfg) not in allowed:
++        logger.warning("Rejected M-PESA callback from unlisted IP %s", _client_ip(request, cfg))
+         return False
+     return True
+ 
+@@ -52,12 +54,13 @@ def _payload(request):
+ @require_POST
+ def c2b_validation(request, token):
+     """Called before M-PESA completes the payment (only if Safaricom enabled external validation)."""
+-    if not _authorised(request, token):
++    cfg = get_config()
++    if not _authorised(request, token, cfg):
+         return HttpResponseForbidden()
+     payload = _payload(request)
+     if payload is None:
+         return JsonResponse(REJECT_OTHER)
+-    if settings.MPESA["VALIDATE_ACCOUNT"] and not services.account_is_payable(payload.get("BillRefNumber")):
++    if cfg["ENABLED"] and cfg["VALIDATE_ACCOUNT"] and not services.account_is_payable(payload.get("BillRefNumber")):
+         logger.info("Rejected C2B payment for unknown account %r", payload.get("BillRefNumber"))
+         return JsonResponse(REJECT_ACCOUNT)
+     return JsonResponse(ACCEPT)
+@@ -67,7 +70,8 @@ def c2b_validation(request, token):
+ @require_POST
+ def c2b_confirmation(request, token):
+     """Called after a successful payment. Always acknowledged so Safaricom stops retrying."""
+-    if not _authorised(request, token):
++    cfg = get_config()
++    if not _authorised(request, token, cfg):
+         return HttpResponseForbidden()
+     payload = _payload(request)
+     if payload is None:
+@@ -78,7 +82,11 @@ def c2b_confirmation(request, token):
+         logger.error("Bad C2B confirmation: %s · %s", exc, payload)
+         return JsonResponse({"ResultCode": "1", "ResultDesc": str(exc)}, status=400)
+ 
+-    if created:
++    if created and not cfg["ENABLED"]:
++        # Switched off: keep the record (status "Received") for an admin to apply by hand.
++        tx.note = "Automatic confirmation was off when this payment arrived."
++        tx.save(update_fields=["note"])
++    elif created:
+         try:
+             services.process_confirmation(tx, request)
+         except Exception:  # never fail the acknowledgement; the payment is stored for review
+diff --git a/portal/context_processors.py b/portal/context_processors.py
+index def9468..a3c9dd9 100644
+--- a/portal/context_processors.py
++++ b/portal/context_processors.py
+@@ -14,7 +14,7 @@ def portal_counts(request):
+             "enrollments": Enrollment.objects.filter(status=Enrollment.Status.PENDING).count(),
+             "payments": Enrollment.objects.filter(payment_status=Enrollment.PaymentStatus.SUBMITTED).count(),
+             "organisations": Organisation.objects.filter(status=Organisation.Status.PENDING).count(),
+-            "mpesa": MpesaTransaction.objects.filter(status=MpesaTransaction.Status.UNMATCHED).count(),
++            "mpesa": MpesaTransaction.objects.filter(status__in=MpesaTransaction.NEEDS_REVIEW).count(),
+             "inbox": ContactMessage.objects.filter(is_read=False).count()
+             + CorporateInquiry.objects.filter(status=CorporateInquiry.Status.NEW).count(),
+         }
+diff --git a/portal/urls.py b/portal/urls.py
+index f0d844e..2f7cec6 100644
+--- a/portal/urls.py
++++ b/portal/urls.py
+@@ -34,6 +34,8 @@ urlpatterns = [
+     # M-PESA (Daraja C2B)
+     path("mpesa/", views.mpesa_list, name="mpesa"),
+     path("mpesa/<int:pk>/action/", views.mpesa_action, name="mpesa_action"),
++    path("mpesa/settings/", views.mpesa_settings, name="mpesa_settings"),
++    path("mpesa/settings/action/", views.mpesa_settings_action, name="mpesa_settings_action"),
+ 
+     # Organisations
+     path("organisations/", views.organisation_list, name="organisations"),
+diff --git a/portal/views.py b/portal/views.py
+index d408f5e..9064f7e 100644
+--- a/portal/views.py
++++ b/portal/views.py
+@@ -1,8 +1,8 @@
+ import csv
+ from datetime import timedelta
+ 
+-from django.conf import settings
+ from django.contrib import messages
++from django.core.cache import cache
+ from django.core.paginator import Paginator
+ from django.db import transaction
+ from django.db.models import Count, F, Q, Sum
+@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
+ from django.utils import timezone
+ from django.views.decorators.http import require_POST
+ 
+-from accounts.decorators import staff_required
++from accounts.decorators import staff_required, superuser_required
+ from accounts.models import StudentProfile
+ from core import notifications
+ from core.models import ContactMessage, CorporateInquiry, SiteSettings
+@@ -21,7 +21,9 @@ from learning.models import Certificate, Enrollment
+ from organisations.models import Organisation
+ from payments import daraja
+ from payments import services as mpesa
+-from payments.models import MpesaTransaction
++from payments.conf import get_config
++from payments.forms import MpesaConfigForm, SimulateForm
++from payments.models import MpesaConfig, MpesaTransaction
+ from services.forms import ServiceForm, UnitFormSet
+ from services.models import Service
+ 
+@@ -52,7 +54,7 @@ def overview(request):
+         "pending_enrollments": enrollments.filter(status=Enrollment.Status.PENDING).count(),
+         "revenue": enrollments.aggregate(t=Sum("amount_paid"))["t"] or 0,
+         "outstanding": outstanding.aggregate(t=Sum(F("amount_due") - F("amount_paid")))["t"] or 0,
+-        "unmatched_mpesa": MpesaTransaction.objects.filter(status=MpesaTransaction.Status.UNMATCHED).count(),
++        "unmatched_mpesa": MpesaTransaction.objects.filter(status__in=MpesaTransaction.NEEDS_REVIEW).count(),
+         "certificates": Certificate.objects.filter(is_revoked=False).count(),
+         "services": Service.objects.filter(is_active=True).count(),
+         "organisations": Organisation.objects.filter(status=Organisation.Status.APPROVED).count(),
+@@ -502,18 +504,12 @@ def mpesa_list(request):
+         qs = qs.filter(Q(trans_id__icontains=q) | Q(bill_ref_number__icontains=q) | Q(payer_name__icontains=q)
+                        | Q(enrollment__student__full_name__icontains=q))
+     totals = MpesaTransaction.objects.filter(status__in=MpesaTransaction.APPLIED).aggregate(t=Sum("amount"))
+-    try:
+-        token = settings.MPESA["CALLBACK_TOKEN"]
+-        callback_urls = [u.replace(token, token[:4] + "…") for u in daraja.callback_urls()]
+-        callback_error = ""
+-    except daraja.DarajaError as exc:
+-        callback_urls, callback_error = [], str(exc)
++    cfg = get_config()
+     return render(request, "portal/mpesa_list.html", {
+-        "callback_urls": callback_urls, "callback_error": callback_error,
+         "section": "mpesa", "page": _paginate(request, qs), "status": status, "q": q,
+         "statuses": MpesaTransaction.Status.choices, "applied_total": totals["t"] or 0,
+-        "unmatched": MpesaTransaction.objects.filter(status=MpesaTransaction.Status.UNMATCHED).count(),
+-        "mpesa_enabled": settings.MPESA_ENABLED, "mpesa": settings.MPESA,
++        "unmatched": MpesaTransaction.objects.filter(status__in=MpesaTransaction.NEEDS_REVIEW).count(),
++        "mpesa": cfg, "mpesa_config": MpesaConfig.load(),
+     })
+ 
+ 
+@@ -554,6 +550,111 @@ def mpesa_action(request, pk):
+     return redirect_back(request, "portal:mpesa")
+ 
+ 
++def _site_root(request):
++    return f"{request.scheme}://{request.get_host()}"
++
++
++def _masked(url, token):
++    return url.replace(token, token[:4] + "…" + token[-4:]) if token and len(token) > 8 else url
++
++
++@superuser_required
++def mpesa_settings(request):
++    config = MpesaConfig.load()
++    config = MpesaConfig.objects.get(pk=config.pk)  # fresh row, not the cached copy
++    form = MpesaConfigForm(request.POST or None, instance=config, request=request)
++    if request.method == "POST" and form.is_valid():
++        obj = form.save(commit=False)
++        obj.updated_by = request.user
++        obj.save()
++        cache.delete(daraja.token_cache_key())  # credentials may have changed
++        messages.success(request, "M-PESA settings saved.")
++        return redirect("portal:mpesa_settings")
++
++    cfg = get_config()
++    base = cfg["CALLBACK_BASE_URL"] or _site_root(request)
++    try:
++        confirmation_url, validation_url = daraja.callback_urls(base)
++        url_problem = ""
++        try:
++            daraja.check_callback_url(confirmation_url)
++        except daraja.DarajaError as exc:
++            url_problem = str(exc).split("\n")[0]
++    except daraja.DarajaError as exc:
++        confirmation_url = validation_url = ""
++        url_problem = str(exc)
++    token = cfg["CALLBACK_TOKEN"]
++    registered_ok = (
++        config.registered_at and config.registered_confirmation_url == confirmation_url
++        and config.registered_validation_url == validation_url
++    )
++    return render(request, "portal/mpesa_settings.html", {
++        "section": "mpesa", "form": form, "config": config, "cfg": cfg,
++        "confirmation_url": _masked(confirmation_url, token), "validation_url": _masked(validation_url, token),
++        "url_problem": url_problem, "using_request_host": not cfg["CALLBACK_BASE_URL"],
++        "registered_ok": registered_ok, "token_locked": "CALLBACK_TOKEN" in cfg["LOCKED"],
++        "simulate_form": SimulateForm(), "missing_labels": [k.replace("_", " ").lower() for k in cfg["MISSING"]],
++    })
++
++
++@require_POST
++@superuser_required
++def mpesa_settings_action(request):
++    action = request.POST.get("action")
++    config = MpesaConfig.objects.get(pk=MpesaConfig.load().pk)
++    cfg = get_config()
++
++    if action == "test":
++        try:
++            daraja.get_access_token(force_refresh=True)
++        except daraja.DarajaError as exc:
++            config.record_check(False, exc)
++            messages.error(request, f"Connection failed: {exc}")
++        else:
++            config.record_check(True, f"Connected to the Daraja {cfg['ENVIRONMENT']} API.")
++            messages.success(request, f"Connected to Daraja ({cfg['ENVIRONMENT']}). Your credentials work.")
++
++    elif action == "register":
++        try:
++            confirmation_url, validation_url = daraja.callback_urls(cfg["CALLBACK_BASE_URL"] or _site_root(request))
++            result = daraja.register_c2b_urls(confirmation_url, validation_url)
++        except daraja.DarajaError as exc:
++            messages.error(request, f"Registration failed: {exc}")
++        else:
++            config.record_registration(confirmation_url, validation_url, result)
++            messages.success(request, f"URLs registered with Safaricom for Paybill {cfg['SHORTCODE']}: "
++                                      f"{result.get('ResponseDescription', result)}")
++
++    elif action == "simulate":
++        form = SimulateForm(request.POST)
++        if not form.is_valid():
++            messages.error(request, "Enter an account number, amount and test phone number.")
++        else:
++            try:
++                result = daraja.simulate_c2b(form.cleaned_data["amount"], form.cleaned_data["phone"],
++                                             form.cleaned_data["account"])
++            except daraja.DarajaError as exc:
++                messages.error(request, f"Simulation failed: {exc}")
++            else:
++                messages.success(request, "Sandbox payment sent. It appears under M-PESA payments within a few "
++                                          f"seconds if your URLs are registered. ({result.get('ResponseDescription', result)})")
++
++    elif action == "regenerate_token":
++        if "CALLBACK_TOKEN" in cfg["LOCKED"]:
++            messages.error(request, "The callback token is set on the server (MPESA_CALLBACK_TOKEN).")
++        else:
++            from payments.models import new_callback_token
++
++            config.callback_token = new_callback_token()
++            config.updated_by = request.user
++            config.save(update_fields=["callback_token", "updated_by", "updated_at"])
++            messages.warning(request, "New callback token created. The old URLs stop working now: click "
++                                      "“Register URLs with Safaricom” to send the new ones.")
++    else:
++        messages.error(request, "Unknown action.")
++    return redirect("portal:mpesa_settings")
++
++
+ # ---------------------------------------------------------------------------
+ # Site settings
+ # ---------------------------------------------------------------------------
+diff --git a/templates/partials/field.html b/templates/partials/field.html
+index 4d27ae8..974c447 100644
+--- a/templates/partials/field.html
++++ b/templates/partials/field.html
+@@ -6,7 +6,7 @@
+     <span class="field-label">{{ field.label }}</span>
+     <div class="radio-cards">{% for radio in field %}<label>{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}</div>
+   {% else %}
+-    <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required and wt != "ClearableFileInput" %} <span class="muted" style="font-weight:400">(optional)</span>{% endif %}</label>
++    <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required and not field.field.hide_optional and wt != "ClearableFileInput" %} <span class="muted" style="font-weight:400">(optional)</span>{% endif %}</label>
+     {{ field }}
+     {% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
+   {% endif %}
+diff --git a/templates/portal/mpesa_list.html b/templates/portal/mpesa_list.html
+index d5d0bda..5b9be15 100644
+--- a/templates/portal/mpesa_list.html
++++ b/templates/portal/mpesa_list.html
+@@ -6,26 +6,24 @@
+ {% block portal_content %}
+ <div class="page-title">
+   <div><h1>M-PESA payments</h1><p>Paybill payments pushed by Safaricom (Daraja C2B). Matched payments confirm enrolments automatically.</p></div>
++  {% if user.is_superuser %}<a class="btn btn-sm btn-outline" href="{% url 'portal:mpesa_settings' %}">{% include "partials/icon.html" with name="settings" %} M-PESA settings</a>{% endif %}
+ </div>
+ 
+ <div class="kpis">
+-  <div class="kpi"><div class="label">Integration</div><div class="value" style="font-size:1.1rem">{% if mpesa_enabled %}<span class="badge ok">Live · {{ mpesa.ENVIRONMENT }}</span>{% else %}<span class="badge muted">Not configured</span>{% endif %}</div><div class="sub">Paybill {{ mpesa.SHORTCODE|default:"—" }}</div></div>
++  <div class="kpi"><div class="label">Automatic confirmation</div><div class="value" style="font-size:1.1rem">{% if mpesa.ENABLED %}<span class="badge ok">On · {{ mpesa.ENVIRONMENT }}</span>{% elif mpesa.ACTIVE %}<span class="badge warn">Setup incomplete</span>{% else %}<span class="badge muted">Off</span>{% endif %}</div><div class="sub">Paybill {{ mpesa.SHORTCODE|default:"—" }}</div></div>
+   <div class="kpi{% if unmatched %} alert-kpi{% endif %}"><div class="label">Needs review</div><div class="value">{{ unmatched }}</div><div class="sub"><a href="?status=unmatched">Unmatched payments →</a></div></div>
+   <div class="kpi"><div class="label">Received via C2B</div><div class="value">{{ applied_total|money }}</div><div class="sub">applied to enrolments</div></div>
+   <div class="kpi"><div class="label">Account number</div><div class="value" style="font-size:1.05rem">Student ID</div><div class="sub">e.g. AFA-2026-0001 (or …-LVL2)</div></div>
+ </div>
+ 
+-{% if not mpesa_enabled or callback_error %}
++{% if not mpesa.ENABLED %}
+ <div class="callout warn mb-3">
+-  <strong>Finish the Daraja setup.</strong> Set <span class="mono">MPESA_CONSUMER_KEY</span>, <span class="mono">MPESA_CONSUMER_SECRET</span>, <span class="mono">MPESA_SHORTCODE</span>, <span class="mono">MPESA_CALLBACK_TOKEN</span> and <span class="mono">MPESA_CALLBACK_BASE_URL</span>, restart, then run <span class="mono">python manage.py mpesa_register_urls</span>.
+-  {% if callback_error %}<br><span class="small">{{ callback_error }}</span>{% endif %}
++  {% if mpesa.ACTIVE %}<strong>M-PESA setup is incomplete.</strong> Payments are recorded but not applied automatically.
++  {% else %}<strong>Automatic confirmation is off.</strong> Any payments Safaricom sends are kept here as “Received” for you to apply.{% endif %}
++  {% if user.is_superuser %}<a href="{% url 'portal:mpesa_settings' %}">Open M-PESA settings →</a>{% else %}Ask a superuser to finish the M-PESA settings.{% endif %}
+ </div>
+-{% endif %}
+-{% if callback_urls %}
+-<div class="panel mb-3"><div class="panel-body small">
+-  <dl class="kv"><dt>Confirmation URL</dt><dd class="mono">{{ callback_urls.0 }}</dd><dt>Validation URL</dt><dd class="mono">{{ callback_urls.1 }}</dd>
+-  <dt>Account check</dt><dd>{% if mpesa.VALIDATE_ACCOUNT %}Unknown account numbers are rejected (needs external validation enabled by Safaricom){% else %}All payments accepted; unknown accounts land here for review{% endif %}</dd></dl>
+-</div></div>
++{% elif not mpesa_config.registered_at %}
++<div class="callout warn mb-3"><strong>Callback URLs not registered yet.</strong> Safaricom won't send payments until you register them. {% if user.is_superuser %}<a href="{% url 'portal:mpesa_settings' %}">Register now →</a>{% endif %}</div>
+ {% endif %}
+ 
+ <div class="chip-tabs">
+diff --git a/templates/portal/mpesa_settings.html b/templates/portal/mpesa_settings.html
+new file mode 100644
+index 0000000..61788a6
+--- /dev/null
++++ b/templates/portal/mpesa_settings.html
+@@ -0,0 +1,133 @@
++{% extends "portal/base_portal.html" %}
++{% load site_tags %}
++{% block page_title %}M-PESA settings{% endblock %}
++{% block crumbs %}<a href="{% url 'portal:mpesa' %}">M-PESA</a> / <strong>Settings</strong>{% endblock %}
++
++{% block portal_content %}
++<div class="page-title">
++  <div>
++    <h1>M-PESA settings</h1>
++    <p>Daraja C2B: confirm Paybill payments automatically.{% if config.updated_by %} Last changed {{ config.updated_at|date:"j M Y, H:i" }} by {{ config.updated_by.get_short_name }}.{% endif %}</p>
++  </div>
++  <div class="flex">
++    {% if cfg.ENABLED and registered_ok %}<span class="badge ok" style="font-size:.85rem;padding:6px 14px">Live · {{ cfg.ENVIRONMENT }}</span>
++    {% elif cfg.ENABLED %}<span class="badge warn" style="font-size:.85rem;padding:6px 14px">On · URLs not registered</span>
++    {% elif cfg.ACTIVE %}<span class="badge warn" style="font-size:.85rem;padding:6px 14px">Setup incomplete</span>
++    {% else %}<span class="badge muted" style="font-size:.85rem;padding:6px 14px">Off</span>{% endif %}
++    <a class="btn btn-sm btn-outline" href="{% url 'portal:mpesa' %}">View payments</a>
++  </div>
++</div>
++
++{% if cfg.ENVIRONMENT == "production" %}<div class="callout warn mb-3"><strong>Production mode.</strong> These settings handle real money. Test changes in the sandbox first.</div>{% endif %}
++
++<div class="grid grid-sidebar" style="grid-template-columns:minmax(0,1fr) 380px">
++  <form method="post" novalidate class="stack">
++    {% csrf_token %}
++    {% include "partials/form_errors.html" %}
++
++    <div class="panel">
++      <div class="panel-body">
++        {% include "partials/field.html" with field=form.is_active %}
++        {% if form.locked %}<p class="tiny muted mt-2 mb-0">{{ form.locked|length }} setting{{ form.locked|length|pluralize }} {{ form.locked|length|pluralize:"is,are" }} set by server environment variables and can't be edited here.</p>{% endif %}
++      </div>
++    </div>
++
++    {% for title, intro, names in form.SECTIONS %}
++    <div class="panel">
++      <div class="panel-head"><div><h3>{{ title }}</h3><span class="tiny muted">{{ intro }}</span></div></div>
++      <div class="panel-body">
++        <div class="form-grid">
++          {% if title == "Daraja app credentials" %}
++            {% include "partials/field.html" with field=form.environment full=True %}
++            {% include "partials/field.html" with field=form.consumer_key %}
++            {% include "partials/field.html" with field=form.consumer_secret %}
++          {% elif title == "Paybill" %}
++            {% include "partials/field.html" with field=form.shortcode full=True %}
++            {% include "partials/field.html" with field=form.api_version %}
++            {% include "partials/field.html" with field=form.response_type %}
++          {% elif title == "Callbacks" %}
++            {% include "partials/field.html" with field=form.callback_base_url full=True %}
++            <div class="field full">
++              <span class="field-label">Callback URLs Safaricom will call</span>
++              {% if confirmation_url %}
++              <dl class="kv small" style="background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
++                <dt>Confirmation</dt><dd class="mono" style="font-weight:400">{{ confirmation_url }}</dd>
++                <dt>Validation</dt><dd class="mono" style="font-weight:400">{{ validation_url }}</dd>
++              </dl>
++              {% endif %}
++              {% if url_problem %}<ul class="errors"><li>{{ url_problem }}</li></ul>
++              {% elif using_request_host %}<div class="help">Using the address you're browsing on. Save your public HTTPS address above if this isn't it.</div>{% endif %}
++              <div class="help">The middle part is your secret callback token (shortened here). Keep it private.</div>
++            </div>
++            {% include "partials/field.html" with field=form.validate_account full=True %}
++          {% else %}
++            {% include "partials/field.html" with field=form.allowed_ips full=True %}
++            {% include "partials/field.html" with field=form.trust_x_forwarded_for %}
++            {% include "partials/field.html" with field=form.timeout %}
++          {% endif %}
++        </div>
++      </div>
++    </div>
++    {% endfor %}
++
++    <div class="sticky-actions">
++      <a class="btn btn-sm btn-outline" href="{% url 'portal:mpesa' %}">Cancel</a>
++      <button class="btn btn-sm btn-primary" type="submit">Save settings</button>
++    </div>
++  </form>
++
++  <aside class="stack">
++    <div class="panel">
++      <div class="panel-head"><h3>Setup checklist</h3></div>
++      <div class="panel-body">
++        <ol class="timeline" style="margin-top:0">
++          <li class="{% if cfg.CONSUMER_KEY and cfg.CONSUMER_SECRET %}done{% else %}current{% endif %}"><span class="dot">{% if cfg.CONSUMER_KEY and cfg.CONSUMER_SECRET %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}1{% endif %}</span>
++            <div><strong>Save Daraja credentials</strong><span>Consumer key and secret from your Daraja app.</span></div></li>
++          <li class="{% if config.last_check_ok %}done{% elif cfg.CONSUMER_KEY and cfg.CONSUMER_SECRET %}current{% endif %}"><span class="dot">{% if config.last_check_ok %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}2{% endif %}</span>
++            <div><strong>Test the connection</strong><span>{% if config.last_check_at %}{{ config.last_check_message|truncatechars:90 }} ({{ config.last_check_at|timesince }} ago){% else %}Checks the credentials with Safaricom.{% endif %}</span></div></li>
++          <li class="{% if registered_ok %}done{% elif config.last_check_ok and cfg.SHORTCODE %}current{% endif %}"><span class="dot">{% if registered_ok %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}3{% endif %}</span>
++            <div><strong>Register callback URLs</strong><span>{% if registered_ok %}Registered {{ config.registered_at|date:"j M Y, H:i" }}.{% elif config.registered_at %}URLs changed since the last registration. Register again.{% else %}Tells Safaricom where to send payments for Paybill {{ cfg.SHORTCODE|default:"—" }}.{% endif %}</span></div></li>
++          <li class="{% if cfg.ENABLED %}done{% elif registered_ok %}current{% endif %}"><span class="dot">{% if cfg.ENABLED %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}4{% endif %}</span>
++            <div><strong>Switch automatic confirmation on</strong><span>{% if cfg.ENABLED %}Payments are confirmed automatically.{% elif cfg.ACTIVE %}Still missing: {{ missing_labels|join:", " }}.{% else %}Tick the switch at the top and save.{% endif %}</span></div></li>
++        </ol>
++      </div>
++    </div>
++
++    <div class="panel">
++      <div class="panel-head"><h3>Actions</h3></div>
++      <div class="panel-body action-stack">
++        <form method="post" action="{% url 'portal:mpesa_settings_action' %}">{% csrf_token %}
++          <button class="btn btn-sm btn-outline btn-block" name="action" value="test" type="submit" {% if not cfg.CONSUMER_KEY or not cfg.CONSUMER_SECRET %}disabled{% endif %}>{% include "partials/icon.html" with name="shield-check" %} Test connection</button>
++        </form>
++        <form method="post" action="{% url 'portal:mpesa_settings_action' %}">{% csrf_token %}
++          <button class="btn btn-sm btn-dark btn-block" name="action" value="register" type="submit" {% if not cfg.SHORTCODE or not cfg.CONSUMER_KEY or url_problem %}disabled{% endif %}
++            data-confirm="Register these callback URLs with Safaricom for Paybill {{ cfg.SHORTCODE }}?{% if cfg.ENVIRONMENT == 'production' %} In production this is normally a one-time call; to change URLs later you must delete them on the Daraja portal first.{% endif %}">{% include "partials/icon.html" with name="globe" %} Register URLs with Safaricom</button>
++        </form>
++        {% if config.register_response %}<p class="tiny muted mb-0">Last response: <span class="mono">{{ config.register_response|truncatechars:160 }}</span></p>{% endif %}
++        <hr style="margin:6px 0">
++        <form method="post" action="{% url 'portal:mpesa_settings_action' %}">{% csrf_token %}
++          <button class="btn btn-sm btn-danger btn-block" name="action" value="regenerate_token" type="submit" {% if token_locked %}disabled{% endif %}
++            data-confirm="Create a new secret callback token? The current URLs stop working immediately and you'll need to register the new ones with Safaricom.">Regenerate callback token</button>
++        </form>
++        <p class="tiny muted mb-0">Do this if the callback URLs may have leaked.</p>
++      </div>
++    </div>
++
++    {% if cfg.ENVIRONMENT == "sandbox" %}
++    <form method="post" action="{% url 'portal:mpesa_settings_action' %}" class="panel" novalidate>
++      {% csrf_token %}
++      <div class="panel-head"><div><h3>Simulate a payment</h3><span class="tiny muted">Sandbox only. Sends a test Paybill payment to your registered URLs.</span></div></div>
++      <div class="panel-body stack">
++        {% for field in simulate_form %}{% include "partials/field.html" %}{% endfor %}
++        <button class="btn btn-sm btn-primary btn-block" name="action" value="simulate" type="submit" {% if not registered_ok %}disabled title="Register the callback URLs first"{% endif %}>Send test payment</button>
++      </div>
++    </form>
++    {% endif %}
++
++    <div class="panel"><div class="panel-body small muted">
++      <strong style="color:var(--ink)">How students pay</strong><br>
++      Lipa na M-PESA → Pay Bill → Business no. <span class="mono" style="color:var(--ink)">{{ cfg.SHORTCODE|default:"—" }}</span> → Account no. their Student ID (e.g. <span class="mono">AFA-2026-0001</span>). Payments that don't match a student wait on the M-PESA payments page.
++    </div></div>
++  </aside>
++</div>
++{% endblock %}

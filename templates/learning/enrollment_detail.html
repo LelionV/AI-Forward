@@ -66,6 +66,7 @@
         <h3 class="mb-2">Tuition &amp; payment</h3>
         <dl class="kv">
           <dt>Amount</dt><dd class="mono">{{ enrollment.amount_due|money }}</dd>
+          {% if enrollment.amount_paid and not enrollment.is_paid %}<dt>Paid so far</dt><dd class="mono">{{ enrollment.amount_paid|money }}</dd><dt>Balance</dt><dd class="mono">{{ enrollment.balance_due|money }}</dd>{% endif %}
           <dt>Status</dt><dd><span class="badge {{ enrollment.payment_status|status_class }}">{{ enrollment.get_payment_status_display }}</span></dd>
           {% if enrollment.payment_reference %}<dt>Reference</dt><dd class="mono">{{ enrollment.payment_reference }}</dd>{% endif %}
           {% if enrollment.organisation %}<dt>Sponsor</dt><dd>{{ enrollment.organisation.name }}</dd>{% endif %}
@@ -75,10 +76,19 @@
           {% if enrollment.payment_status == "submitted" %}
             <p class="small muted mt-2 mb-0">We received your code and will confirm it shortly. You can correct it below if needed.</p>
           {% else %}
+            {% with paybill=site.mpesa_paybill|default:mpesa_shortcode %}
             <div class="callout mt-2 small">
-              {% if site.mpesa_paybill %}Pay <strong>{{ enrollment.amount_due|money }}</strong> via M-PESA Paybill / Till <strong class="mono">{{ site.mpesa_paybill }}</strong>. {{ site.mpesa_account_hint }} <span class="mono">({{ enrollment.student.student_profile.student_id }})</span>{% else %}Pay <strong>{{ enrollment.amount_due|money }}</strong> via M-PESA using the details shared by admissions, then enter the code below.{% endif %}
+              {% if paybill %}
+                <strong>Lipa na M-PESA → Pay Bill</strong><br>
+                Business no. <strong class="mono">{{ paybill }}</strong><br>
+                Account no. <strong class="mono">{{ enrollment.student.student_profile.student_id }}</strong><br>
+                Amount <strong class="mono">{{ enrollment.balance_due|money }}</strong>
+                {% if mpesa_auto %}<div class="mt-1">Your payment is confirmed automatically within a minute, no need to send the code. Refresh this page after paying.</div>{% endif %}
+              {% else %}Pay <strong>{{ enrollment.balance_due|money }}</strong> via M-PESA using the details shared by admissions, then enter the code below.{% endif %}
             </div>
+            {% endwith %}
           {% endif %}
+          {% if mpesa_auto %}<p class="tiny muted mt-2 mb-0">Paid but not showing after a few minutes? Enter the M-PESA code from your SMS:</p>{% endif %}
           <form method="post" action="{% url 'learning:submit_payment' enrollment.pk %}" class="stack mt-2" novalidate>
             {% csrf_token %}
             {% include "partials/field.html" with field=payment_form.payment_reference %}

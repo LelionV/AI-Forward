@@ -1,0 +1,82 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}M-PESA{% endblock %}
+{% block crumbs %}<strong>M-PESA payments</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>M-PESA payments</h1><p>Paybill payments pushed by Safaricom (Daraja C2B). Matched payments confirm enrolments automatically.</p></div>
+  {% if user.is_superuser %}<a class="btn btn-sm btn-outline" href="{% url 'portal:mpesa_settings' %}">{% include "partials/icon.html" with name="settings" %} M-PESA settings</a>{% endif %}
+</div>
+
+<div class="kpis">
+  <div class="kpi"><div class="label">Automatic confirmation</div><div class="value" style="font-size:1.1rem">{% if mpesa.ENABLED %}<span class="badge ok">On · {{ mpesa.ENVIRONMENT }}</span>{% elif mpesa.ACTIVE %}<span class="badge warn">Setup incomplete</span>{% else %}<span class="badge muted">Off</span>{% endif %}</div><div class="sub">Paybill {{ mpesa.SHORTCODE|default:"—" }}</div></div>
+  <div class="kpi{% if unmatched %} alert-kpi{% endif %}"><div class="label">Needs review</div><div class="value">{{ unmatched }}</div><div class="sub"><a href="?status=unmatched">Unmatched payments →</a></div></div>
+  <div class="kpi"><div class="label">Received via C2B</div><div class="value">{{ applied_total|money }}</div><div class="sub">applied to enrolments</div></div>
+  <div class="kpi"><div class="label">Account number</div><div class="value" style="font-size:1.05rem">Student ID</div><div class="sub">e.g. AFA-2026-0001 (or …-LVL2)</div></div>
+</div>
+
+{% if not mpesa.ENABLED %}
+<div class="callout warn mb-3">
+  {% if mpesa.ACTIVE %}<strong>M-PESA setup is incomplete.</strong> Payments are recorded but not applied automatically.
+  {% else %}<strong>Automatic confirmation is off.</strong> Any payments Safaricom sends are kept here as “Received” for you to apply.{% endif %}
+  {% if user.is_superuser %}<a href="{% url 'portal:mpesa_settings' %}">Open M-PESA settings →</a>{% else %}Ask a superuser to finish the M-PESA settings.{% endif %}
+</div>
+{% elif not mpesa_config.registered_at %}
+<div class="callout warn mb-3"><strong>Callback URLs not registered yet.</strong> Safaricom won't send payments until you register them. {% if user.is_superuser %}<a href="{% url 'portal:mpesa_settings' %}">Register now →</a>{% endif %}</div>
+{% endif %}
+
+<div class="chip-tabs">
+  <a href="?" class="{% if not status %}active{% endif %}">All</a>
+  {% for v, l in statuses %}<a href="?status={{ v }}" class="{% if status == v %}active{% endif %}">{{ l }}{% if v == "unmatched" and unmatched %}<span class="n">{{ unmatched }}</span>{% endif %}</a>{% endfor %}
+</div>
+<form class="filters" method="get">
+  {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Receipt, account number, payer or student">
+  <button class="btn btn-sm btn-dark" type="submit">Search</button>
+</form>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Receipt</th><th>Paid</th><th>Amount</th><th>Account</th><th>Payer</th><th>Status</th><th>Applied to</th><th></th></tr></thead>
+      <tbody>
+      {% for tx in page %}
+      <tr>
+        <td class="mono small">{{ tx.trans_id }}</td>
+        <td class="small muted">{{ tx.trans_time|default:tx.received_at|date:"j M, H:i" }}</td>
+        <td class="mono">{{ tx.amount|money }}</td>
+        <td class="mono small">{{ tx.bill_ref_number|default:"—" }}</td>
+        <td class="who"><strong style="font-weight:500">{{ tx.payer_name|default:"—" }}</strong><span>{{ tx.msisdn|truncatechars:18 }}</span></td>
+        <td><span class="badge {{ tx.status|status_class }}">{{ tx.get_status_display }}</span>{% if tx.note %}<div class="tiny muted mt-1" style="max-width:220px">{{ tx.note }}</div>{% endif %}</td>
+        <td>{% if tx.enrollment %}<a class="who" href="{% url 'portal:student_detail' tx.enrollment.student.student_profile.pk %}"><strong style="font-weight:500">{{ tx.enrollment.student.full_name }}</strong></a><div class="tiny muted">{{ tx.enrollment.service.code }}{% if tx.applied_by %} · by {{ tx.applied_by.get_short_name }}{% else %} · auto{% endif %}</div>{% else %}<span class="muted small">—</span>{% endif %}</td>
+        <td class="actions">
+          {% if tx.status == "unmatched" or tx.status == "received" %}
+          <details class="menu-pop"><summary class="btn btn-xs btn-primary">Resolve {% include "partials/icon.html" with name="chevron-down" %}</summary>
+            <div class="pop">
+              <form method="post" action="{% url 'portal:mpesa_action' tx.pk %}" style="display:grid;gap:6px;padding:4px">{% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <input type="text" name="account" placeholder="Student ID, e.g. AFA-2026-0001" required>
+                <button name="action" value="assign" type="submit" style="background:var(--accent-soft);color:var(--accent-dark);font-weight:600">Apply to this student</button>
+              </form>
+              <hr>
+              <form method="post" action="{% url 'portal:mpesa_action' tx.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button name="action" value="retry" type="submit">Retry automatic match</button>
+                <button name="action" value="ignore" type="submit" class="danger" data-confirm="Ignore this payment? It won't be applied to any enrolment.">Ignore (refunded / not tuition)</button>
+              </form>
+            </div>
+          </details>
+          {% elif tx.status == "ignored" %}
+          <form method="post" action="{% url 'portal:mpesa_action' tx.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn btn-xs btn-outline" name="action" value="reopen" type="submit">Reopen</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="8"><div class="empty">{% include "partials/icon.html" with name="smartphone" %}<h3>No M-PESA payments yet</h3><p>Payments to your Paybill appear here as soon as Safaricom confirms them.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "partials/pagination.html" %}
+{% endblock %}

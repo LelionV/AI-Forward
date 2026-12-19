@@ -40,4 +40,11 @@ class PaymentSubmissionForm(forms.ModelForm):
         clash = Enrollment.objects.filter(payment_reference=code).exclude(pk=self.instance.pk).exists()
         if clash:
             raise forms.ValidationError("This transaction code has already been submitted.")
+        from payments.models import MpesaTransaction
+
+        tx = MpesaTransaction.objects.filter(trans_id=code).first()
+        if tx and tx.is_applied:
+            raise forms.ValidationError("This M-PESA receipt has already been applied.")
+        if tx and tx.status == MpesaTransaction.Status.IGNORED:
+            raise forms.ValidationError("This M-PESA receipt can't be used for tuition. Contact admissions.")
         return code

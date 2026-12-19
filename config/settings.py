@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "learning",
     "organisations",
     "portal",
+    "payments",
 ]
 
 MIDDLEWARE = [
@@ -185,6 +186,29 @@ MESSAGE_TAGS = {
 STUDENT_ID_PREFIX = env("STUDENT_ID_PREFIX", "AFA")
 CERTIFICATE_ID_PREFIX = env("CERTIFICATE_ID_PREFIX", "AFA-CERT")
 CURRENCY = env("CURRENCY", "KES")
+
+# ---------------------------------------------------------------------------
+# M-PESA Daraja (C2B Paybill)
+# Configure it in the web interface: Management portal -> M-PESA -> Settings.
+# Any of these environment variables, when set, override the saved value and
+# lock that field in the web form (useful for keeping secrets off the database).
+# ---------------------------------------------------------------------------
+MPESA_ENV_VARS = {
+    "ACTIVE": "MPESA_ACTIVE",
+    "ENVIRONMENT": "MPESA_ENVIRONMENT",
+    "CONSUMER_KEY": "MPESA_CONSUMER_KEY",
+    "CONSUMER_SECRET": "MPESA_CONSUMER_SECRET",
+    "SHORTCODE": "MPESA_SHORTCODE",
+    "API_VERSION": "MPESA_C2B_API_VERSION",
+    "RESPONSE_TYPE": "MPESA_RESPONSE_TYPE",
+    "CALLBACK_TOKEN": "MPESA_CALLBACK_TOKEN",
+    "CALLBACK_BASE_URL": "MPESA_CALLBACK_BASE_URL",
+    "VALIDATE_ACCOUNT": "MPESA_VALIDATE_ACCOUNT",
+    "ALLOWED_IPS": "MPESA_ALLOWED_IPS",
+    "TRUST_X_FORWARDED_FOR": "MPESA_TRUST_X_FORWARDED_FOR",
+    "TIMEOUT": "MPESA_TIMEOUT",
+}
+MPESA_ENV_OVERRIDES = {key: os.environ[var] for key, var in MPESA_ENV_VARS.items() if os.environ.get(var, "").strip()}
 
 # ---------------------------------------------------------------------------
 # Production hardening (active when DEBUG is off)

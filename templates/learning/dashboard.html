@@ -45,7 +45,7 @@
           </div>
           <div class="flex">
             <a class="btn btn-sm {% if e.can_study %}btn-primary{% else %}btn-outline{% endif %}" href="{{ e.get_absolute_url }}">{% if e.can_study %}Continue learning{% else %}View details{% endif %}</a>
-            {% if not e.is_paid and e.status != "rejected" and e.status != "cancelled" and e.payment_status != "submitted" %}<a class="btn btn-sm btn-outline" href="{{ e.get_absolute_url }}#payment">Pay {{ e.amount_due|money }}</a>{% endif %}
+            {% if not e.is_paid and e.status != "rejected" and e.status != "cancelled" and e.payment_status != "submitted" and not e.organisation %}<a class="btn btn-sm btn-outline" href="{{ e.get_absolute_url }}#payment">Pay {{ e.balance_due|money }}{% if e.amount_paid %} balance{% endif %}</a>{% endif %}
           </div>
         </div>
         {% empty %}
@@ -99,13 +99,13 @@
         {% endfor %}
       </div>
 
-      {% if site.mpesa_paybill %}
+      {% with paybill=site.mpesa_paybill|default:mpesa_shortcode %}{% if paybill %}
       <div class="card">
         <h3 class="mb-1">Paying with M-PESA</h3>
-        <p class="small muted">Paybill / Till <strong class="mono" style="color:var(--ink)">{{ site.mpesa_paybill }}</strong>. {{ site.mpesa_account_hint }}</p>
-        <p class="small muted mb-0">Then enter the transaction code on your programme page.</p>
+        <p class="small muted">Pay Bill <strong class="mono" style="color:var(--ink)">{{ paybill }}</strong>, account number <strong class="mono" style="color:var(--ink)">{{ profile.student_id }}</strong>.</p>
+        <p class="small muted mb-0">{% if mpesa_auto %}Payments are confirmed automatically. Paying for a specific programme? Add its code, e.g. {{ profile.student_id }}-LVL2.{% else %}Then enter the transaction code on your programme page.{% endif %}</p>
       </div>
-      {% endif %}
+      {% endif %}{% endwith %}
     </aside>
   </div>
 </div>

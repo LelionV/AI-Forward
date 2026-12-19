@@ -6,6 +6,7 @@ def portal_counts(request):
     from core.models import ContactMessage, CorporateInquiry
     from learning.models import Enrollment
     from organisations.models import Organisation
+    from payments.models import MpesaTransaction
 
     return {
         "nav_counts": {
@@ -13,6 +14,7 @@ def portal_counts(request):
             "enrollments": Enrollment.objects.filter(status=Enrollment.Status.PENDING).count(),
             "payments": Enrollment.objects.filter(payment_status=Enrollment.PaymentStatus.SUBMITTED).count(),
             "organisations": Organisation.objects.filter(status=Organisation.Status.PENDING).count(),
+            "mpesa": MpesaTransaction.objects.filter(status__in=MpesaTransaction.NEEDS_REVIEW).count(),
             "inbox": ContactMessage.objects.filter(is_read=False).count()
             + CorporateInquiry.objects.filter(status=CorporateInquiry.Status.NEW).count(),
         }

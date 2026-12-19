@@ -100,7 +100,10 @@ def enrollment_detail(request, pk):
     done = enrollment.completed_unit_ids
     payment_form = None
     if not enrollment.is_paid and enrollment.status not in (Enrollment.Status.REJECTED, Enrollment.Status.CANCELLED):
-        payment_form = PaymentSubmissionForm(instance=enrollment, initial={"payment_phone": request.user.phone})
+        initial = {"payment_phone": request.user.phone}
+        if enrollment.payment_status != Enrollment.PaymentStatus.SUBMITTED:
+            initial["payment_reference"] = ""  # a part payment's receipt is already applied; ask for a new one
+        payment_form = PaymentSubmissionForm(instance=enrollment, initial=initial)
     return render(request, "learning/enrollment_detail.html", {
         "enrollment": enrollment,
         "units": [(u, u.id in done) for u in units],
@@ -164,6 +167,23 @@ def submit_payment(request, pk):
         return redirect(enrollment)
     form = PaymentSubmissionForm(request.POST, instance=enrollment)
     if form.is_valid():
+        # If Safaricom already pushed this receipt but it couldn't be matched (e.g. a wrong
+        # account number was typed), apply it straight away instead of waiting for an admin.
+        from payments.models import MpesaTransaction
+        from payments.services import apply_transaction
+
+        code = form.cleaned_data["payment_reference"]
+        waiting = MpesaTransaction.objects.filter(
+            trans_id=code, status__in=[MpesaTransaction.Status.UNMATCHED, MpesaTransaction.Status.RECEIVED]
+        ).first()
+        if waiting:
+            apply_transaction(waiting, enrollment, request=request)
+            enrollment.refresh_from_db()
+            if enrollment.is_paid:
+                messages.success(request, f"M-PESA payment {code} found and applied. Your tuition is fully paid.")
+            else:
+                messages.success(request, f"M-PESA payment {code} applied. Balance: KES {enrollment.balance_due:,.0f}.")
+            return redirect(enrollment)
         enrollment = form.save(commit=False)
         enrollment.payment_status = Enrollment.PaymentStatus.SUBMITTED
         enrollment.payment_submitted_at = timezone.now()

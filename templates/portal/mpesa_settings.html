@@ -1,0 +1,133 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}M-PESA settings{% endblock %}
+{% block crumbs %}<a href="{% url 'portal:mpesa' %}">M-PESA</a> / <strong>Settings</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div>
+    <h1>M-PESA settings</h1>
+    <p>Daraja C2B: confirm Paybill payments automatically.{% if config.updated_by %} Last changed {{ config.updated_at|date:"j M Y, H:i" }} by {{ config.updated_by.get_short_name }}.{% endif %}</p>
+  </div>
+  <div class="flex">
+    {% if cfg.ENABLED and registered_ok %}<span class="badge ok" style="font-size:.85rem;padding:6px 14px">Live · {{ cfg.ENVIRONMENT }}</span>
+    {% elif cfg.ENABLED %}<span class="badge warn" style="font-size:.85rem;padding:6px 14px">On · URLs not registered</span>
+    {% elif cfg.ACTIVE %}<span class="badge warn" style="font-size:.85rem;padding:6px 14px">Setup incomplete</span>
+    {% else %}<span class="badge muted" style="font-size:.85rem;padding:6px 14px">Off</span>{% endif %}
+    <a class="btn btn-sm btn-outline" href="{% url 'portal:mpesa' %}">View payments</a>
+  </div>
+</div>
+
+{% if cfg.ENVIRONMENT == "production" %}<div class="callout warn mb-3"><strong>Production mode.</strong> These settings handle real money. Test changes in the sandbox first.</div>{% endif %}
+
+<div class="grid grid-sidebar" style="grid-template-columns:minmax(0,1fr) 380px">
+  <form method="post" novalidate class="stack">
+    {% csrf_token %}
+    {% include "partials/form_errors.html" %}
+
+    <div class="panel">
+      <div class="panel-body">
+        {% include "partials/field.html" with field=form.is_active %}
+        {% if form.locked %}<p class="tiny muted mt-2 mb-0">{{ form.locked|length }} setting{{ form.locked|length|pluralize }} {{ form.locked|length|pluralize:"is,are" }} set by server environment variables and can't be edited here.</p>{% endif %}
+      </div>
+    </div>
+
+    {% for title, intro, names in form.SECTIONS %}
+    <div class="panel">
+      <div class="panel-head"><div><h3>{{ title }}</h3><span class="tiny muted">{{ intro }}</span></div></div>
+      <div class="panel-body">
+        <div class="form-grid">
+          {% if title == "Daraja app credentials" %}
+            {% include "partials/field.html" with field=form.environment full=True %}
+            {% include "partials/field.html" with field=form.consumer_key %}
+            {% include "partials/field.html" with field=form.consumer_secret %}
+          {% elif title == "Paybill" %}
+            {% include "partials/field.html" with field=form.shortcode full=True %}
+            {% include "partials/field.html" with field=form.api_version %}
+            {% include "partials/field.html" with field=form.response_type %}
+          {% elif title == "Callbacks" %}
+            {% include "partials/field.html" with field=form.callback_base_url full=True %}
+            <div class="field full">
+              <span class="field-label">Callback URLs Safaricom will call</span>
+              {% if confirmation_url %}
+              <dl class="kv small" style="background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
+                <dt>Confirmation</dt><dd class="mono" style="font-weight:400">{{ confirmation_url }}</dd>
+                <dt>Validation</dt><dd class="mono" style="font-weight:400">{{ validation_url }}</dd>
+              </dl>
+              {% endif %}
+              {% if url_problem %}<ul class="errors"><li>{{ url_problem }}</li></ul>
+              {% elif using_request_host %}<div class="help">Using the address you're browsing on. Save your public HTTPS address above if this isn't it.</div>{% endif %}
+              <div class="help">The middle part is your secret callback token (shortened here). Keep it private.</div>
+            </div>
+            {% include "partials/field.html" with field=form.validate_account full=True %}
+          {% else %}
+            {% include "partials/field.html" with field=form.allowed_ips full=True %}
+            {% include "partials/field.html" with field=form.trust_x_forwarded_for %}
+            {% include "partials/field.html" with field=form.timeout %}
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+
+    <div class="sticky-actions">
+      <a class="btn btn-sm btn-outline" href="{% url 'portal:mpesa' %}">Cancel</a>
+      <button class="btn btn-sm btn-primary" type="submit">Save settings</button>
+    </div>
+  </form>
+
+  <aside class="stack">
+    <div class="panel">
+      <div class="panel-head"><h3>Setup checklist</h3></div>
+      <div class="panel-body">
+        <ol class="timeline" style="margin-top:0">
+          <li class="{% if cfg.CONSUMER_KEY and cfg.CONSUMER_SECRET %}done{% else %}current{% endif %}"><span class="dot">{% if cfg.CONSUMER_KEY and cfg.CONSUMER_SECRET %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}1{% endif %}</span>
+            <div><strong>Save Daraja credentials</strong><span>Consumer key and secret from your Daraja app.</span></div></li>
+          <li class="{% if config.last_check_ok %}done{% elif cfg.CONSUMER_KEY and cfg.CONSUMER_SECRET %}current{% endif %}"><span class="dot">{% if config.last_check_ok %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}2{% endif %}</span>
+            <div><strong>Test the connection</strong><span>{% if config.last_check_at %}{{ config.last_check_message|truncatechars:90 }} ({{ config.last_check_at|timesince }} ago){% else %}Checks the credentials with Safaricom.{% endif %}</span></div></li>
+          <li class="{% if registered_ok %}done{% elif config.last_check_ok and cfg.SHORTCODE %}current{% endif %}"><span class="dot">{% if registered_ok %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}3{% endif %}</span>
+            <div><strong>Register callback URLs</strong><span>{% if registered_ok %}Registered {{ config.registered_at|date:"j M Y, H:i" }}.{% elif config.registered_at %}URLs changed since the last registration. Register again.{% else %}Tells Safaricom where to send payments for Paybill {{ cfg.SHORTCODE|default:"—" }}.{% endif %}</span></div></li>
+          <li class="{% if cfg.ENABLED %}done{% elif registered_ok %}current{% endif %}"><span class="dot">{% if cfg.ENABLED %}{% include "partials/icon.html" with name="check" sw="3" %}{% else %}4{% endif %}</span>
+            <div><strong>Switch automatic confirmation on</strong><span>{% if cfg.ENABLED %}Payments are confirmed automatically.{% elif cfg.ACTIVE %}Still missing: {{ missing_labels|join:", " }}.{% else %}Tick the switch at the top and save.{% endif %}</span></div></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h3>Actions</h3></div>
+      <div class="panel-body action-stack">
+        <form method="post" action="{% url 'portal:mpesa_settings_action' %}">{% csrf_token %}
+          <button class="btn btn-sm btn-outline btn-block" name="action" value="test" type="submit" {% if not cfg.CONSUMER_KEY or not cfg.CONSUMER_SECRET %}disabled{% endif %}>{% include "partials/icon.html" with name="shield-check" %} Test connection</button>
+        </form>
+        <form method="post" action="{% url 'portal:mpesa_settings_action' %}">{% csrf_token %}
+          <button class="btn btn-sm btn-dark btn-block" name="action" value="register" type="submit" {% if not cfg.SHORTCODE or not cfg.CONSUMER_KEY or url_problem %}disabled{% endif %}
+            data-confirm="Register these callback URLs with Safaricom for Paybill {{ cfg.SHORTCODE }}?{% if cfg.ENVIRONMENT == 'production' %} In production this is normally a one-time call; to change URLs later you must delete them on the Daraja portal first.{% endif %}">{% include "partials/icon.html" with name="globe" %} Register URLs with Safaricom</button>
+        </form>
+        {% if config.register_response %}<p class="tiny muted mb-0">Last response: <span class="mono">{{ config.register_response|truncatechars:160 }}</span></p>{% endif %}
+        <hr style="margin:6px 0">
+        <form method="post" action="{% url 'portal:mpesa_settings_action' %}">{% csrf_token %}
+          <button class="btn btn-sm btn-danger btn-block" name="action" value="regenerate_token" type="submit" {% if token_locked %}disabled{% endif %}
+            data-confirm="Create a new secret callback token? The current URLs stop working immediately and you'll need to register the new ones with Safaricom.">Regenerate callback token</button>
+        </form>
+        <p class="tiny muted mb-0">Do this if the callback URLs may have leaked.</p>
+      </div>
+    </div>
+
+    {% if cfg.ENVIRONMENT == "sandbox" %}
+    <form method="post" action="{% url 'portal:mpesa_settings_action' %}" class="panel" novalidate>
+      {% csrf_token %}
+      <div class="panel-head"><div><h3>Simulate a payment</h3><span class="tiny muted">Sandbox only. Sends a test Paybill payment to your registered URLs.</span></div></div>
+      <div class="panel-body stack">
+        {% for field in simulate_form %}{% include "partials/field.html" %}{% endfor %}
+        <button class="btn btn-sm btn-primary btn-block" name="action" value="simulate" type="submit" {% if not registered_ok %}disabled title="Register the callback URLs first"{% endif %}>Send test payment</button>
+      </div>
+    </form>
+    {% endif %}
+
+    <div class="panel"><div class="panel-body small muted">
+      <strong style="color:var(--ink)">How students pay</strong><br>
+      Lipa na M-PESA → Pay Bill → Business no. <span class="mono" style="color:var(--ink)">{{ cfg.SHORTCODE|default:"—" }}</span> → Account no. their Student ID (e.g. <span class="mono">AFA-2026-0001</span>). Payments that don't match a student wait on the M-PESA payments page.
+    </div></div>
+  </aside>
+</div>
+{% endblock %}

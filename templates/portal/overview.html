@@ -8,11 +8,12 @@
   <div class="flex"><a class="btn btn-sm btn-outline" href="{% url 'portal:service_create' %}">{% include "partials/icon.html" with name="plus" %} New service</a><a class="btn btn-sm btn-primary" href="{% url 'portal:students' %}?status=pending">Review pending students</a></div>
 </div>
 
+{% if stats.unmatched_mpesa %}<div class="callout warn mb-3"><strong>{{ stats.unmatched_mpesa }} M-PESA payment{{ stats.unmatched_mpesa|pluralize }} need{{ stats.unmatched_mpesa|pluralize:"s," }} review.</strong> The account number didn't match an unpaid enrolment. <a href="{% url 'portal:mpesa' %}?status=unmatched">Resolve now →</a></div>{% endif %}
 <div class="kpis">
   <div class="kpi{% if stats.pending_students %} alert-kpi{% endif %}"><div class="label">Pending approvals</div><div class="value">{{ stats.pending_students }}</div><div class="sub"><a href="{% url 'portal:students' %}?status=pending">Review students →</a></div></div>
   <div class="kpi"><div class="label">Learners</div><div class="value">{{ stats.learners }}</div><div class="sub">{{ stats.organisations }} partner organisation{{ stats.organisations|pluralize }}</div></div>
   <div class="kpi"><div class="label">Active enrolments</div><div class="value">{{ stats.active_enrollments }}</div><div class="sub">{{ stats.pending_enrollments }} awaiting review</div></div>
-  <div class="kpi"><div class="label">Revenue confirmed</div><div class="value">{{ stats.revenue|money }}</div><div class="sub">{{ stats.outstanding|money }} outstanding</div></div>
+  <div class="kpi"><div class="label">Revenue received</div><div class="value">{{ stats.revenue|money }}</div><div class="sub">{{ stats.outstanding|money }} outstanding</div></div>
 </div>
 
 <div class="grid grid-2" style="margin-bottom:24px">

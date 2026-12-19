@@ -15,6 +15,7 @@ class Enrollment(models.Model):
     class PaymentStatus(models.TextChoices):
         UNPAID = "unpaid", "Unpaid"
         SUBMITTED = "submitted", "Awaiting confirmation"
+        PARTIAL = "partial", "Part paid"
         CONFIRMED = "confirmed", "Paid"
         WAIVED = "waived", "Waived / Sponsored"
 
@@ -34,6 +35,9 @@ class Enrollment(models.Model):
     admin_note = models.TextField(blank=True)
 
     amount_due = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    amount_paid = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, help_text="Total received so far (M-PESA part payments add up)."
+    )
     payment_status = models.CharField(
         max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.UNPAID, db_index=True
     )
@@ -75,6 +79,10 @@ class Enrollment(models.Model):
         return round(done * 100 / total)
 
     @property
+    def balance_due(self):
+        return max(self.amount_due - (self.amount_paid or 0), 0)
+
+    @property
     def is_paid(self):
         return self.payment_status in {self.PaymentStatus.CONFIRMED, self.PaymentStatus.WAIVED}
 
@@ -105,7 +113,9 @@ class Enrollment(models.Model):
         self.payment_status = self.PaymentStatus.WAIVED if waived else self.PaymentStatus.CONFIRMED
         self.payment_confirmed_at = timezone.now()
         self.payment_confirmed_by = staff_user
-        self.save(update_fields=["payment_status", "payment_confirmed_at", "payment_confirmed_by"])
+        if not waived and self.amount_paid < self.amount_due:
+            self.amount_paid = self.amount_due
+        self.save(update_fields=["payment_status", "payment_confirmed_at", "payment_confirmed_by", "amount_paid"])
 
     def mark_completed_if_done(self):
         if self.status == self.Status.ACTIVE and self.progress_percent == 100:

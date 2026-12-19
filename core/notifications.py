@@ -83,6 +83,20 @@ def payment_confirmed(enrollment, request=None):
     )
 
 
+def payment_partial(enrollment, mpesa_tx, request=None):
+    user = enrollment.student
+    _send(
+        "Part payment received",
+        f"Hello {user.get_short_name()},\n\n"
+        f"We received KES {mpesa_tx.amount:,.2f} (M-PESA {mpesa_tx.trans_id}) for {enrollment.service.title}.\n"
+        f"Paid so far: KES {enrollment.amount_paid:,.2f} of KES {enrollment.amount_due:,.2f}. "
+        f"Balance: KES {enrollment.balance_due:,.2f}.\n\n"
+        f"Pay the balance to the same Paybill using your Student ID as the account number.\n"
+        f"{_absolute(request, enrollment.get_absolute_url())}\n",
+        user.email,
+    )
+
+
 def certificate_issued(certificate, request=None):
     user = certificate.student
     _send(

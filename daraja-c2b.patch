@@ -1,0 +1,1785 @@
+diff --git a/.env.example b/.env.example
+index c3122b5..c591a37 100644
+--- a/.env.example
++++ b/.env.example
+@@ -25,3 +25,24 @@ DEFAULT_FROM_EMAIL=AI Forward Africa <no-reply@aiforwardafrica.com>
+ STUDENT_ID_PREFIX=AFA
+ CERTIFICATE_ID_PREFIX=AFA-CERT
+ CURRENCY=KES
++
++# ---------------------------------------------------------------------------
++# M-PESA Daraja C2B (automatic Paybill payment confirmation)
++# Get the keys from https://developer.safaricom.co.ke (My Apps). Leave empty to
++# keep the manual "submit your M-PESA code" flow only.
++# ---------------------------------------------------------------------------
++MPESA_ENVIRONMENT=sandbox                 # sandbox | production
++MPESA_CONSUMER_KEY=
++MPESA_CONSUMER_SECRET=
++MPESA_SHORTCODE=600984                    # your Paybill (sandbox test shortcodes are on the Daraja portal)
++MPESA_C2B_API_VERSION=v2                  # v2 masks the payer's phone number in callbacks
++MPESA_RESPONSE_TYPE=Completed             # Completed | Cancelled when the validation URL is unreachable
++# Secret part of the callback URLs. Use hex so it can never contain a word Daraja bans:
++#   python -c "import secrets; print(secrets.token_hex(24))"
++MPESA_CALLBACK_TOKEN=
++MPESA_CALLBACK_BASE_URL=https://aiforwardafrica.com
++MPESA_VALIDATE_ACCOUNT=False              # True = reject unknown account numbers (Safaricom must enable external validation)
++# Optional allow-list of Safaricom callback IPs (comma separated). Confirm the
++# current list with Safaricom / your logs before enabling; empty accepts any IP.
++MPESA_ALLOWED_IPS=
++MPESA_TRUST_X_FORWARDED_FOR=False         # True behind Nginx/a load balancer that sets X-Forwarded-For
+diff --git a/README.md b/README.md
+index b8cef1b..3a80405 100644
+--- a/README.md
++++ b/README.md
+@@ -94,6 +94,7 @@ services/        ServiceCategory, Service, Unit (the services offered) + public
+ learning/        Enrollment, UnitProgress, Certificate + learner dashboard
+ organisations/   Organisation, EmployeeProfile + Employee Training Portal
+ portal/          the staff management portal (views, generic CRUD helper)
++payments/        Daraja client, C2B callbacks, MpesaTransaction, auto-matching, commands
+ templates/       all HTML templates
+ static/          site.css, portal.css, site.js
+ ```
+@@ -101,7 +102,7 @@ static/          site.css, portal.css, site.js
+ ## Tests
+ 
+ ```bash
+-python manage.py test core
++python manage.py test core payments
+ ```
+ 
+ 27 tests cover registration, Student ID generation, approval (single and bulk), suspension, enrolment, payments, unit progress, certificate issuing/verification/revocation, service and unit management, organisations and employee invites, spam protection, safe redirects, and a render check of every page for every type of user.
+@@ -114,7 +115,31 @@ Settings come from environment variables (see `.env.example`). With none set, th
+ 
+ **Emails** go out on registration, approval/rejection, enrolment changes, payment confirmation, certificate issue, organisation approval, employee invites and password resets. Set `EMAIL_HOST` etc. to send real mail.
+ 
+-**M-PESA**: students pay to your Paybill/Till (set it in Site settings) and submit the transaction code; admins confirm it in the portal. To automate this later, add a Safaricom Daraja STK Push call where `learning.views.submit_payment` is, and a callback view that calls `enrollment.confirm_payment()`.
++**M-PESA (Daraja C2B)**: payments to your Paybill are confirmed automatically. See the next section.
++
++## M-PESA Daraja C2B (automatic payment confirmation)
++
++When a student pays your Paybill with their **Student ID as the account number**, Safaricom pushes the payment to this site's confirmation URL. The platform records it, finds the student's unpaid enrolment, marks it paid and emails the student, with no admin step.
++
++- Account numbers are forgiving: `AFA-2026-0001`, `afa20260001` and `AFA 2026 0001` all match.
++- A student with several unpaid programmes can target one: `AFA-2026-0001-LVL2`.
++- Part payments add up; the enrolment shows *Part paid* with the balance until the fee is covered. Overpayments are flagged for a refund.
++- Payments whose account number matches nobody land in **Management portal → M-PESA** as *Needs review*, where you assign them to a student in one click. If a student types their M-PESA receipt code on their programme page, a waiting payment is applied automatically.
++- Duplicate callbacks for the same receipt are ignored, and the callback always gets a success response so Safaricom stops retrying.
++
++### Setup
++1. Create an app on the Daraja portal and copy the consumer key and secret.
++2. Set the `MPESA_*` variables (see `.env.example`). Generate the callback token with `python -c "import secrets; print(secrets.token_hex(24))"`.
++3. `python manage.py migrate`
++4. Check the URLs, then register them with Safaricom:
++   ```bash
++   python manage.py mpesa_register_urls --dry-run
++   python manage.py mpesa_register_urls
++   ```
++   Your site must be reachable over public HTTPS. For sandbox testing from your own computer, use a tunnel and pass `--base-url https://<your-tunnel-address>`.
++5. Sandbox test: `python manage.py mpesa_simulate --account AFA-2026-0001 --amount 3500`
++
++Notes: Daraja refuses callback URLs that contain words like *mpesa*, *safaricom*, *exec*, *cmd*, *sql* or *query*, so the endpoints live at `/payments/c2b/<token>/confirmation/` and `/payments/c2b/<token>/validation/`. Daraja callbacks are not signed: keep the token secret, and optionally restrict callers with `MPESA_ALLOWED_IPS`. In production, register URLs once per shortcode; to change them, delete them under URL Management on the Daraja portal and register again. The validation URL is only called if Safaricom has enabled external validation on your shortcode.
+ 
+ ## Deploying
+ 
+diff --git a/config/settings.py b/config/settings.py
+index 4f40fe3..1964a85 100644
+--- a/config/settings.py
++++ b/config/settings.py
+@@ -54,6 +54,7 @@ INSTALLED_APPS = [
+     "learning",
+     "organisations",
+     "portal",
++    "payments",
+ ]
+ 
+ MIDDLEWARE = [
+@@ -186,6 +187,29 @@ STUDENT_ID_PREFIX = env("STUDENT_ID_PREFIX", "AFA")
+ CERTIFICATE_ID_PREFIX = env("CERTIFICATE_ID_PREFIX", "AFA-CERT")
+ CURRENCY = env("CURRENCY", "KES")
+ 
++# ---------------------------------------------------------------------------
++# M-PESA Daraja (C2B Paybill). Payments are confirmed automatically when
++# Safaricom posts to the confirmation URL. Leave the keys empty to keep the
++# manual "submit transaction code" flow only.
++# ---------------------------------------------------------------------------
++MPESA = {
++    "ENVIRONMENT": env("MPESA_ENVIRONMENT", "sandbox"),          # sandbox | production
++    "CONSUMER_KEY": env("MPESA_CONSUMER_KEY", ""),
++    "CONSUMER_SECRET": env("MPESA_CONSUMER_SECRET", ""),
++    "SHORTCODE": env("MPESA_SHORTCODE", ""),                      # your Paybill number
++    "API_VERSION": env("MPESA_C2B_API_VERSION", "v2"),            # v2 masks the payer's phone number
++    "RESPONSE_TYPE": env("MPESA_RESPONSE_TYPE", "Completed"),     # if validation URL is unreachable
++    # Secret path segment in the callback URLs. Daraja callbacks are not signed,
++    # so this token (plus the optional IP allow-list) is what keeps forged posts out.
++    "CALLBACK_TOKEN": env("MPESA_CALLBACK_TOKEN", ""),
++    "CALLBACK_BASE_URL": env("MPESA_CALLBACK_BASE_URL", ""),      # e.g. https://aiforwardafrica.com
++    "VALIDATE_ACCOUNT": env_bool("MPESA_VALIDATE_ACCOUNT", False),  # reject unknown account numbers
++    "ALLOWED_IPS": env_list("MPESA_ALLOWED_IPS", ""),             # empty = accept any IP
++    "TRUST_X_FORWARDED_FOR": env_bool("MPESA_TRUST_X_FORWARDED_FOR", False),
++    "TIMEOUT": int(env("MPESA_TIMEOUT", "30")),
++}
++MPESA_ENABLED = bool(MPESA["CONSUMER_KEY"] and MPESA["SHORTCODE"] and MPESA["CALLBACK_TOKEN"])
++
+ # ---------------------------------------------------------------------------
+ # Production hardening (active when DEBUG is off)
+ # ---------------------------------------------------------------------------
+diff --git a/config/urls.py b/config/urls.py
+index e3e4299..29daa08 100644
+--- a/config/urls.py
++++ b/config/urls.py
+@@ -14,6 +14,7 @@ urlpatterns = [
+     path("dashboard/", include("learning.urls")),
+     path("organisation/", include("organisations.urls")),
+     path("manage/", include("portal.urls")),
++    path("payments/", include("payments.urls")),
+     path("", include("core.urls")),
+ ]
+ 
+diff --git a/core/context_processors.py b/core/context_processors.py
+index 6fa5211..67d66fe 100644
+--- a/core/context_processors.py
++++ b/core/context_processors.py
+@@ -1,3 +1,5 @@
++from django.conf import settings
++
+ from .models import SiteSettings
+ 
+ 
+@@ -8,4 +10,7 @@ def site(request):
+     return {
+         "site": SiteSettings.load(),
+         "footer_services": Service.objects.on_programmes_page().only("title", "slug", "code")[:6],
++        # Daraja C2B: payments to the Paybill are confirmed automatically when enabled
++        "mpesa_auto": settings.MPESA_ENABLED,
++        "mpesa_shortcode": settings.MPESA["SHORTCODE"],
+     }
+diff --git a/core/notifications.py b/core/notifications.py
+index a87db72..7d01005 100644
+--- a/core/notifications.py
++++ b/core/notifications.py
+@@ -83,6 +83,20 @@ def payment_confirmed(enrollment, request=None):
+     )
+ 
+ 
++def payment_partial(enrollment, mpesa_tx, request=None):
++    user = enrollment.student
++    _send(
++        "Part payment received",
++        f"Hello {user.get_short_name()},\n\n"
++        f"We received KES {mpesa_tx.amount:,.2f} (M-PESA {mpesa_tx.trans_id}) for {enrollment.service.title}.\n"
++        f"Paid so far: KES {enrollment.amount_paid:,.2f} of KES {enrollment.amount_due:,.2f}. "
++        f"Balance: KES {enrollment.balance_due:,.2f}.\n\n"
++        f"Pay the balance to the same Paybill using your Student ID as the account number.\n"
++        f"{_absolute(request, enrollment.get_absolute_url())}\n",
++        user.email,
++    )
++
++
+ def certificate_issued(certificate, request=None):
+     user = certificate.student
+     _send(
+diff --git a/core/templatetags/site_tags.py b/core/templatetags/site_tags.py
+index 6ca30ff..141cb8f 100644
+--- a/core/templatetags/site_tags.py
++++ b/core/templatetags/site_tags.py
+@@ -64,7 +64,8 @@ def status_class(status):
+     """Map model status values to badge colour classes."""
+     return {
+         "approved": "ok", "active": "ok", "completed": "ok", "confirmed": "ok", "won": "ok",
+-        "pending": "warn", "submitted": "warn", "new": "warn", "contacted": "info",
++        "pending": "warn", "submitted": "warn", "partial": "warn", "unmatched": "bad",
++        "matched": "ok", "overpaid": "info", "received": "muted", "ignored": "muted", "new": "warn", "contacted": "info",
+         "waived": "info", "unpaid": "muted",
+         "rejected": "bad", "suspended": "bad", "cancelled": "muted", "closed": "muted",
+     }.get(str(status), "muted")
+diff --git a/learning/forms.py b/learning/forms.py
+index a612e0a..4daf7bb 100644
+--- a/learning/forms.py
++++ b/learning/forms.py
+@@ -40,4 +40,11 @@ class PaymentSubmissionForm(forms.ModelForm):
+         clash = Enrollment.objects.filter(payment_reference=code).exclude(pk=self.instance.pk).exists()
+         if clash:
+             raise forms.ValidationError("This transaction code has already been submitted.")
++        from payments.models import MpesaTransaction
++
++        tx = MpesaTransaction.objects.filter(trans_id=code).first()
++        if tx and tx.is_applied:
++            raise forms.ValidationError("This M-PESA receipt has already been applied.")
++        if tx and tx.status == MpesaTransaction.Status.IGNORED:
++            raise forms.ValidationError("This M-PESA receipt can't be used for tuition. Contact admissions.")
+         return code
+diff --git a/learning/migrations/0002_enrollment_amount_paid_and_more.py b/learning/migrations/0002_enrollment_amount_paid_and_more.py
+new file mode 100644
+index 0000000..8c8eba7
+--- /dev/null
++++ b/learning/migrations/0002_enrollment_amount_paid_and_more.py
+@@ -0,0 +1,47 @@
++# Generated by Django 5.2.20 on 2026-12-19 06:19
++
++from django.db import migrations, models
++from django.db.models import F
++
++
++def backfill_amount_paid(apps, schema_editor):
++    """Enrolments already marked paid are treated as fully paid."""
++    Enrollment = apps.get_model("learning", "Enrollment")
++    Enrollment.objects.filter(payment_status="confirmed").update(amount_paid=F("amount_due"))
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("learning", "0001_initial"),
++    ]
++
++    operations = [
++        migrations.AddField(
++            model_name="enrollment",
++            name="amount_paid",
++            field=models.DecimalField(
++                decimal_places=2,
++                default=0,
++                help_text="Total received so far (M-PESA part payments add up).",
++                max_digits=10,
++            ),
++        ),
++        migrations.AlterField(
++            model_name="enrollment",
++            name="payment_status",
++            field=models.CharField(
++                choices=[
++                    ("unpaid", "Unpaid"),
++                    ("submitted", "Awaiting confirmation"),
++                    ("partial", "Part paid"),
++                    ("confirmed", "Paid"),
++                    ("waived", "Waived / Sponsored"),
++                ],
++                db_index=True,
++                default="unpaid",
++                max_length=20,
++            ),
++        ),
++        migrations.RunPython(backfill_amount_paid, migrations.RunPython.noop),
++    ]
+diff --git a/learning/models.py b/learning/models.py
+index ef6b1c0..6a09077 100644
+--- a/learning/models.py
++++ b/learning/models.py
+@@ -15,6 +15,7 @@ class Enrollment(models.Model):
+     class PaymentStatus(models.TextChoices):
+         UNPAID = "unpaid", "Unpaid"
+         SUBMITTED = "submitted", "Awaiting confirmation"
++        PARTIAL = "partial", "Part paid"
+         CONFIRMED = "confirmed", "Paid"
+         WAIVED = "waived", "Waived / Sponsored"
+ 
+@@ -34,6 +35,9 @@ class Enrollment(models.Model):
+     admin_note = models.TextField(blank=True)
+ 
+     amount_due = models.DecimalField(max_digits=10, decimal_places=2, default=0)
++    amount_paid = models.DecimalField(
++        max_digits=10, decimal_places=2, default=0, help_text="Total received so far (M-PESA part payments add up)."
++    )
+     payment_status = models.CharField(
+         max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.UNPAID, db_index=True
+     )
+@@ -74,6 +78,10 @@ class Enrollment(models.Model):
+         done = self.progress.count()
+         return round(done * 100 / total)
+ 
++    @property
++    def balance_due(self):
++        return max(self.amount_due - (self.amount_paid or 0), 0)
++
+     @property
+     def is_paid(self):
+         return self.payment_status in {self.PaymentStatus.CONFIRMED, self.PaymentStatus.WAIVED}
+@@ -105,7 +113,9 @@ class Enrollment(models.Model):
+         self.payment_status = self.PaymentStatus.WAIVED if waived else self.PaymentStatus.CONFIRMED
+         self.payment_confirmed_at = timezone.now()
+         self.payment_confirmed_by = staff_user
+-        self.save(update_fields=["payment_status", "payment_confirmed_at", "payment_confirmed_by"])
++        if not waived and self.amount_paid < self.amount_due:
++            self.amount_paid = self.amount_due
++        self.save(update_fields=["payment_status", "payment_confirmed_at", "payment_confirmed_by", "amount_paid"])
+ 
+     def mark_completed_if_done(self):
+         if self.status == self.Status.ACTIVE and self.progress_percent == 100:
+diff --git a/learning/views.py b/learning/views.py
+index 4c99a06..02cd517 100644
+--- a/learning/views.py
++++ b/learning/views.py
+@@ -100,7 +100,10 @@ def enrollment_detail(request, pk):
+     done = enrollment.completed_unit_ids
+     payment_form = None
+     if not enrollment.is_paid and enrollment.status not in (Enrollment.Status.REJECTED, Enrollment.Status.CANCELLED):
+-        payment_form = PaymentSubmissionForm(instance=enrollment, initial={"payment_phone": request.user.phone})
++        initial = {"payment_phone": request.user.phone}
++        if enrollment.payment_status != Enrollment.PaymentStatus.SUBMITTED:
++            initial["payment_reference"] = ""  # a part payment's receipt is already applied; ask for a new one
++        payment_form = PaymentSubmissionForm(instance=enrollment, initial=initial)
+     return render(request, "learning/enrollment_detail.html", {
+         "enrollment": enrollment,
+         "units": [(u, u.id in done) for u in units],
+@@ -164,6 +167,23 @@ def submit_payment(request, pk):
+         return redirect(enrollment)
+     form = PaymentSubmissionForm(request.POST, instance=enrollment)
+     if form.is_valid():
++        # If Safaricom already pushed this receipt but it couldn't be matched (e.g. a wrong
++        # account number was typed), apply it straight away instead of waiting for an admin.
++        from payments.models import MpesaTransaction
++        from payments.services import apply_transaction
++
++        code = form.cleaned_data["payment_reference"]
++        waiting = MpesaTransaction.objects.filter(
++            trans_id=code, status__in=[MpesaTransaction.Status.UNMATCHED, MpesaTransaction.Status.RECEIVED]
++        ).first()
++        if waiting:
++            apply_transaction(waiting, enrollment, request=request)
++            enrollment.refresh_from_db()
++            if enrollment.is_paid:
++                messages.success(request, f"M-PESA payment {code} found and applied. Your tuition is fully paid.")
++            else:
++                messages.success(request, f"M-PESA payment {code} applied. Balance: KES {enrollment.balance_due:,.0f}.")
++            return redirect(enrollment)
+         enrollment = form.save(commit=False)
+         enrollment.payment_status = Enrollment.PaymentStatus.SUBMITTED
+         enrollment.payment_submitted_at = timezone.now()
+diff --git a/payments/__init__.py b/payments/__init__.py
+new file mode 100644
+index 0000000..7b5a1b8
+--- /dev/null
++++ b/payments/__init__.py
+@@ -0,0 +1 @@
++# M-PESA Daraja C2B integration
+diff --git a/payments/admin.py b/payments/admin.py
+new file mode 100644
+index 0000000..ec518b9
+--- /dev/null
++++ b/payments/admin.py
+@@ -0,0 +1,12 @@
++from django.contrib import admin
++
++from .models import MpesaTransaction
++
++
++@admin.register(MpesaTransaction)
++class MpesaTransactionAdmin(admin.ModelAdmin):
++    list_display = ("trans_id", "amount", "bill_ref_number", "payer_name", "status", "enrollment", "received_at")
++    list_filter = ("status", "transaction_type")
++    search_fields = ("trans_id", "bill_ref_number", "payer_name", "msisdn")
++    readonly_fields = [f.name for f in MpesaTransaction._meta.fields if f.name not in ("status", "note", "enrollment")]
++    raw_id_fields = ("enrollment",)
+diff --git a/payments/apps.py b/payments/apps.py
+new file mode 100644
+index 0000000..36c0275
+--- /dev/null
++++ b/payments/apps.py
+@@ -0,0 +1,7 @@
++from django.apps import AppConfig
++
++
++class PaymentsConfig(AppConfig):
++    default_auto_field = "django.db.models.BigAutoField"
++    name = "payments"
++    verbose_name = "M-PESA Payments"
+diff --git a/payments/daraja.py b/payments/daraja.py
+new file mode 100644
+index 0000000..4933447
+--- /dev/null
++++ b/payments/daraja.py
+@@ -0,0 +1,151 @@
++"""Minimal Safaricom Daraja client for C2B (standard library only, no extra dependency).
++
++    from payments import daraja
++    daraja.register_c2b_urls()               # one-time per shortcode
++    daraja.simulate_c2b(100, "254708374149", "AFA-2026-0001")   # sandbox only
++"""
++import base64
++import json
++import logging
++import re
++import urllib.error
++import urllib.request
++
++from django.conf import settings
++from django.core.cache import cache
++from django.urls import reverse
++
++logger = logging.getLogger(__name__)
++
++BASE_URLS = {
++    "sandbox": "https://sandbox.safaricom.co.ke",
++    "production": "https://api.safaricom.co.ke",
++}
++TOKEN_CACHE_KEY = "daraja_access_token"
++
++# Daraja refuses to register callback URLs that contain any of these words.
++FORBIDDEN_URL_WORDS = ("mpesa", "m-pesa", "safaricom", "exe", "exec", "cmd", "sql", "query")
++
++
++class DarajaError(Exception):
++    """Raised when Daraja returns an error or cannot be reached."""
++
++
++def config():
++    return settings.MPESA
++
++
++def base_url():
++    env = config()["ENVIRONMENT"]
++    if env not in BASE_URLS:
++        raise DarajaError(f"MPESA_ENVIRONMENT must be 'sandbox' or 'production', not {env!r}.")
++    return BASE_URLS[env]
++
++
++def _request(method, path, payload=None, headers=None):
++    url = base_url() + path
++    data = json.dumps(payload).encode() if payload is not None else None
++    req = urllib.request.Request(url, data=data, method=method, headers={
++        "Content-Type": "application/json", "Accept": "application/json", **(headers or {}),
++    })
++    try:
++        with urllib.request.urlopen(req, timeout=config()["TIMEOUT"]) as resp:
++            body = resp.read().decode() or "{}"
++    except urllib.error.HTTPError as exc:
++        detail = exc.read().decode(errors="replace")
++        logger.warning("Daraja %s %s failed: %s %s", method, path, exc.code, detail)
++        raise DarajaError(f"Daraja returned HTTP {exc.code}: {detail}") from exc
++    except urllib.error.URLError as exc:
++        raise DarajaError(f"Could not reach Daraja: {exc.reason}") from exc
++    try:
++        return json.loads(body)
++    except ValueError as exc:
++        raise DarajaError(f"Daraja sent a non-JSON response: {body[:200]}") from exc
++
++
++def get_access_token(force_refresh=False):
++    """OAuth client-credentials token, cached until shortly before it expires."""
++    if not force_refresh:
++        token = cache.get(TOKEN_CACHE_KEY)
++        if token:
++            return token
++    key, secret = config()["CONSUMER_KEY"], config()["CONSUMER_SECRET"]
++    if not key or not secret:
++        raise DarajaError("Set MPESA_CONSUMER_KEY and MPESA_CONSUMER_SECRET first.")
++    basic = base64.b64encode(f"{key}:{secret}".encode()).decode()
++    data = _request("GET", "/oauth/v1/generate?grant_type=client_credentials", headers={"Authorization": f"Basic {basic}"})
++    token = data.get("access_token")
++    if not token:
++        raise DarajaError(f"No access_token in Daraja response: {data}")
++    expires = int(data.get("expires_in", 3599))
++    cache.set(TOKEN_CACHE_KEY, token, max(expires - 60, 60))
++    return token
++
++
++def _authorised(method, path, payload):
++    return _request(method, path, payload, headers={"Authorization": f"Bearer {get_access_token()}"})
++
++
++# ---------------------------------------------------------------------------
++# Callback URLs
++# ---------------------------------------------------------------------------
++def callback_urls(base=None):
++    """Absolute confirmation and validation URLs for this site."""
++    base = (base or config()["CALLBACK_BASE_URL"]).rstrip("/")
++    token = config()["CALLBACK_TOKEN"]
++    if not base:
++        raise DarajaError("Set MPESA_CALLBACK_BASE_URL (e.g. https://aiforwardafrica.com) or pass --base-url.")
++    if not token:
++        raise DarajaError("Set MPESA_CALLBACK_TOKEN to a long random string.")
++    return (
++        base + reverse("payments:c2b_confirmation", args=[token]),
++        base + reverse("payments:c2b_validation", args=[token]),
++    )
++
++
++def check_callback_url(url):
++    """Raise DarajaError if Daraja would reject this URL."""
++    lowered = url.lower()
++    bad = [w for w in FORBIDDEN_URL_WORDS if w in lowered]
++    if bad:
++        raise DarajaError(
++            f"Daraja rejects callback URLs containing {', '.join(repr(b) for b in bad)}: {url}\n"
++            "Change the domain/path or generate a new MPESA_CALLBACK_TOKEN."
++        )
++    if config()["ENVIRONMENT"] == "production" and not url.startswith("https://"):
++        raise DarajaError("Production callback URLs must use HTTPS.")
++    if re.search(r"//(localhost|127\.|0\.0\.0\.0)", lowered):
++        raise DarajaError("Safaricom cannot reach localhost. Use your public domain (or a tunnel in sandbox).")
++
++
++# ---------------------------------------------------------------------------
++# C2B API calls
++# ---------------------------------------------------------------------------
++def register_c2b_urls(confirmation_url=None, validation_url=None, response_type=None, shortcode=None):
++    if not (confirmation_url and validation_url):
++        confirmation_url, validation_url = callback_urls()
++    for url in (confirmation_url, validation_url):
++        check_callback_url(url)
++    payload = {
++        "ShortCode": shortcode or config()["SHORTCODE"],
++        "ResponseType": response_type or config()["RESPONSE_TYPE"],
++        "ConfirmationURL": confirmation_url,
++        "ValidationURL": validation_url,
++    }
++    if payload["ResponseType"] not in ("Completed", "Cancelled"):
++        raise DarajaError("MPESA_RESPONSE_TYPE must be 'Completed' or 'Cancelled'.")
++    return _authorised("POST", f"/mpesa/c2b/{config()['API_VERSION']}/registerurl", payload)
++
++
++def simulate_c2b(amount, msisdn, bill_ref, shortcode=None, command_id="CustomerPayBillOnline"):
++    """Sandbox only: ask Daraja to send a fake payment to the registered URLs."""
++    if config()["ENVIRONMENT"] != "sandbox":
++        raise DarajaError("C2B simulation is only available in the sandbox.")
++    payload = {
++        "ShortCode": shortcode or config()["SHORTCODE"],
++        "CommandID": command_id,
++        "Amount": int(amount),
++        "Msisdn": msisdn,
++        "BillRefNumber": bill_ref,
++    }
++    return _authorised("POST", f"/mpesa/c2b/{config()['API_VERSION']}/simulate", payload)
+diff --git a/payments/management/__init__.py b/payments/management/__init__.py
+new file mode 100644
+index 0000000..7b5a1b8
+--- /dev/null
++++ b/payments/management/__init__.py
+@@ -0,0 +1 @@
++# M-PESA Daraja C2B integration
+diff --git a/payments/management/commands/__init__.py b/payments/management/commands/__init__.py
+new file mode 100644
+index 0000000..7b5a1b8
+--- /dev/null
++++ b/payments/management/commands/__init__.py
+@@ -0,0 +1 @@
++# M-PESA Daraja C2B integration
+diff --git a/payments/management/commands/mpesa_register_urls.py b/payments/management/commands/mpesa_register_urls.py
+new file mode 100644
+index 0000000..1d174a7
+--- /dev/null
++++ b/payments/management/commands/mpesa_register_urls.py
+@@ -0,0 +1,43 @@
++"""Register this site's C2B confirmation/validation URLs with Safaricom.
++
++    python manage.py mpesa_register_urls                         # uses MPESA_CALLBACK_BASE_URL
++    python manage.py mpesa_register_urls --base-url https://abc.trycloudflare.com
++    python manage.py mpesa_register_urls --dry-run               # just print the URLs
++
++In production this is a one-time call per shortcode. To change the URLs later,
++delete them under URL Management on the Daraja portal, then run this again.
++"""
++from django.conf import settings
++from django.core.management.base import BaseCommand, CommandError
++
++from payments import daraja
++
++
++class Command(BaseCommand):
++    help = "Register C2B confirmation and validation URLs with Safaricom Daraja."
++
++    def add_arguments(self, parser):
++        parser.add_argument("--base-url", help="Public HTTPS address of this site (overrides MPESA_CALLBACK_BASE_URL).")
++        parser.add_argument("--response-type", choices=["Completed", "Cancelled"],
++                            help="What M-PESA does if the validation URL can't be reached.")
++        parser.add_argument("--dry-run", action="store_true", help="Print the URLs without calling Daraja.")
++
++    def handle(self, *args, **opts):
++        try:
++            confirmation, validation = daraja.callback_urls(opts.get("base_url"))
++            for url in (confirmation, validation):
++                daraja.check_callback_url(url)
++        except daraja.DarajaError as exc:
++            raise CommandError(str(exc))
++
++        cfg = settings.MPESA
++        self.stdout.write(f"Environment:      {cfg['ENVIRONMENT']}\nShortcode:        {cfg['SHORTCODE'] or '(not set)'}")
++        self.stdout.write(f"Confirmation URL: {confirmation}\nValidation URL:   {validation}")
++        if opts["dry_run"]:
++            self.stdout.write(self.style.WARNING("Dry run: nothing sent to Daraja."))
++            return
++        try:
++            result = daraja.register_c2b_urls(confirmation, validation, opts.get("response_type"))
++        except daraja.DarajaError as exc:
++            raise CommandError(str(exc))
++        self.stdout.write(self.style.SUCCESS(f"Daraja response: {result}"))
+diff --git a/payments/management/commands/mpesa_simulate.py b/payments/management/commands/mpesa_simulate.py
+new file mode 100644
+index 0000000..f3ad095
+--- /dev/null
++++ b/payments/management/commands/mpesa_simulate.py
+@@ -0,0 +1,24 @@
++"""Sandbox only: make Safaricom send a test C2B payment to your registered URLs.
++
++    python manage.py mpesa_simulate --account AFA-2026-0001 --amount 3500
++"""
++from django.core.management.base import BaseCommand, CommandError
++
++from payments import daraja
++
++
++class Command(BaseCommand):
++    help = "Simulate a C2B Paybill payment in the Daraja sandbox."
++
++    def add_arguments(self, parser):
++        parser.add_argument("--account", required=True, help="Account number the customer types (a Student ID).")
++        parser.add_argument("--amount", required=True, type=int)
++        parser.add_argument("--phone", default="254708374149", help="Sandbox test MSISDN.")
++
++    def handle(self, *args, **opts):
++        try:
++            result = daraja.simulate_c2b(opts["amount"], opts["phone"], opts["account"])
++        except daraja.DarajaError as exc:
++            raise CommandError(str(exc))
++        self.stdout.write(self.style.SUCCESS(f"Daraja response: {result}"))
++        self.stdout.write("Watch the server log; the confirmation callback should arrive within a few seconds.")
+diff --git a/payments/migrations/0001_initial.py b/payments/migrations/0001_initial.py
+new file mode 100644
+index 0000000..8a8ac29
+--- /dev/null
++++ b/payments/migrations/0001_initial.py
+@@ -0,0 +1,109 @@
++# Generated by Django 5.2.20 on 2026-12-19 06:19
++
++import django.db.models.deletion
++from django.conf import settings
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    initial = True
++
++    dependencies = [
++        ("learning", "0002_enrollment_amount_paid_and_more"),
++        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
++    ]
++
++    operations = [
++        migrations.CreateModel(
++            name="MpesaTransaction",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                (
++                    "trans_id",
++                    models.CharField(
++                        max_length=30, unique=True, verbose_name="M-PESA receipt"
++                    ),
++                ),
++                ("transaction_type", models.CharField(blank=True, max_length=40)),
++                ("trans_time", models.DateTimeField(blank=True, null=True)),
++                ("amount", models.DecimalField(decimal_places=2, max_digits=12)),
++                ("business_short_code", models.CharField(blank=True, max_length=20)),
++                (
++                    "bill_ref_number",
++                    models.CharField(
++                        blank=True,
++                        db_index=True,
++                        max_length=64,
++                        verbose_name="Account number",
++                    ),
++                ),
++                ("invoice_number", models.CharField(blank=True, max_length=64)),
++                ("org_account_balance", models.CharField(blank=True, max_length=40)),
++                ("third_party_trans_id", models.CharField(blank=True, max_length=64)),
++                (
++                    "msisdn",
++                    models.CharField(
++                        blank=True,
++                        help_text="Masked or hashed by Safaricom on API v2.",
++                        max_length=128,
++                        verbose_name="Phone",
++                    ),
++                ),
++                ("payer_name", models.CharField(blank=True, max_length=150)),
++                (
++                    "status",
++                    models.CharField(
++                        choices=[
++                            ("received", "Received"),
++                            ("matched", "Applied"),
++                            ("partial", "Applied (part payment)"),
++                            ("overpaid", "Applied (overpaid)"),
++                            ("unmatched", "Needs review"),
++                            ("ignored", "Ignored"),
++                        ],
++                        db_index=True,
++                        default="received",
++                        max_length=20,
++                    ),
++                ),
++                ("note", models.TextField(blank=True)),
++                ("applied_at", models.DateTimeField(blank=True, null=True)),
++                ("raw_payload", models.JSONField(blank=True, default=dict)),
++                ("received_at", models.DateTimeField(auto_now_add=True)),
++                (
++                    "applied_by",
++                    models.ForeignKey(
++                        blank=True,
++                        help_text="Empty when matched automatically.",
++                        null=True,
++                        on_delete=django.db.models.deletion.SET_NULL,
++                        related_name="+",
++                        to=settings.AUTH_USER_MODEL,
++                    ),
++                ),
++                (
++                    "enrollment",
++                    models.ForeignKey(
++                        blank=True,
++                        null=True,
++                        on_delete=django.db.models.deletion.SET_NULL,
++                        related_name="mpesa_transactions",
++                        to="learning.enrollment",
++                    ),
++                ),
++            ],
++            options={
++                "verbose_name": "M-PESA transaction",
++                "ordering": ["-received_at"],
++            },
++        ),
++    ]
+diff --git a/payments/migrations/__init__.py b/payments/migrations/__init__.py
+new file mode 100644
+index 0000000..7b5a1b8
+--- /dev/null
++++ b/payments/migrations/__init__.py
+@@ -0,0 +1 @@
++# M-PESA Daraja C2B integration
+diff --git a/payments/models.py b/payments/models.py
+new file mode 100644
+index 0000000..6049325
+--- /dev/null
++++ b/payments/models.py
+@@ -0,0 +1,52 @@
++from django.conf import settings
++from django.db import models
++
++
++class MpesaTransaction(models.Model):
++    """One C2B payment posted by Safaricom to the confirmation URL."""
++
++    class Status(models.TextChoices):
++        RECEIVED = "received", "Received"
++        MATCHED = "matched", "Applied"
++        PARTIAL = "partial", "Applied (part payment)"
++        OVERPAID = "overpaid", "Applied (overpaid)"
++        UNMATCHED = "unmatched", "Needs review"
++        IGNORED = "ignored", "Ignored"
++
++    APPLIED = (Status.MATCHED, Status.PARTIAL, Status.OVERPAID)
++
++    trans_id = models.CharField("M-PESA receipt", max_length=30, unique=True)
++    transaction_type = models.CharField(max_length=40, blank=True)
++    trans_time = models.DateTimeField(null=True, blank=True)
++    amount = models.DecimalField(max_digits=12, decimal_places=2)
++    business_short_code = models.CharField(max_length=20, blank=True)
++    bill_ref_number = models.CharField("Account number", max_length=64, blank=True, db_index=True)
++    invoice_number = models.CharField(max_length=64, blank=True)
++    org_account_balance = models.CharField(max_length=40, blank=True)
++    third_party_trans_id = models.CharField(max_length=64, blank=True)
++    msisdn = models.CharField("Phone", max_length=128, blank=True, help_text="Masked or hashed by Safaricom on API v2.")
++    payer_name = models.CharField(max_length=150, blank=True)
++
++    status = models.CharField(max_length=20, choices=Status.choices, default=Status.RECEIVED, db_index=True)
++    enrollment = models.ForeignKey(
++        "learning.Enrollment", null=True, blank=True, on_delete=models.SET_NULL, related_name="mpesa_transactions"
++    )
++    note = models.TextField(blank=True)
++    applied_at = models.DateTimeField(null=True, blank=True)
++    applied_by = models.ForeignKey(
++        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
++        help_text="Empty when matched automatically.",
++    )
++    raw_payload = models.JSONField(default=dict, blank=True)
++    received_at = models.DateTimeField(auto_now_add=True)
++
++    class Meta:
++        ordering = ["-received_at"]
++        verbose_name = "M-PESA transaction"
++
++    def __str__(self):
++        return f"{self.trans_id} · KES {self.amount} · {self.bill_ref_number or 'no account'}"
++
++    @property
++    def is_applied(self):
++        return self.status in self.APPLIED
+diff --git a/payments/services.py b/payments/services.py
+new file mode 100644
+index 0000000..00dd896
+--- /dev/null
++++ b/payments/services.py
+@@ -0,0 +1,178 @@
++"""Turn Safaricom C2B callbacks into confirmed enrolment payments.
++
++The account number customers type on the Paybill is their Student ID, e.g.
++AFA-2026-0001. Dashes, spaces and letter case are ignored (AFA20260001 works).
++A learner with several unpaid programmes can target one by adding its code:
++AFA-2026-0001-LVL2. Part payments accumulate until the fee is covered.
++"""
++import logging
++import re
++from datetime import datetime
++from decimal import Decimal, InvalidOperation
++
++from django.conf import settings
++from django.db import transaction
++from django.utils import timezone
++
++from accounts.models import StudentProfile
++from core import notifications
++from learning.models import Enrollment
++
++from .models import MpesaTransaction
++
++logger = logging.getLogger(__name__)
++
++REF_PATTERN = re.compile(r"^(?P<prefix>[A-Z]+)(?P<year>\d{4})(?P<num>\d{4,6})(?P<code>[A-Z0-9]*)$")
++OPEN_STATUSES = [Enrollment.Status.PENDING, Enrollment.Status.ACTIVE, Enrollment.Status.COMPLETED]
++UNPAID_STATUSES = [Enrollment.PaymentStatus.UNPAID, Enrollment.PaymentStatus.SUBMITTED, Enrollment.PaymentStatus.PARTIAL]
++
++
++def _alnum(value):
++    return re.sub(r"[^A-Z0-9]", "", (value or "").upper())
++
++
++def parse_account(bill_ref):
++    """'afa-2026-0001 lvl2' -> ('AFA-2026-0001', 'LVL2'); returns (None, None) if it isn't a Student ID."""
++    match = REF_PATTERN.match(_alnum(bill_ref))
++    if not match or match["prefix"] != _alnum(settings.STUDENT_ID_PREFIX):
++        return None, None
++    student_id = f"{settings.STUDENT_ID_PREFIX}-{match['year']}-{match['num']}"
++    return student_id, match["code"] or None
++
++
++def find_enrollment(bill_ref, amount=None):
++    """The enrolment this payment is for, or None. Must be called inside a transaction."""
++    student_id, code = parse_account(bill_ref)
++    if not student_id:
++        return None
++    profile = StudentProfile.objects.select_related("user").filter(student_id__iexact=student_id).first()
++    if profile is None:
++        return None
++    candidates = list(
++        Enrollment.objects.select_for_update()
++        .filter(student=profile.user, status__in=OPEN_STATUSES, payment_status__in=UNPAID_STATUSES)
++        .select_related("service").order_by("created_at")
++    )
++    if code:
++        candidates = [e for e in candidates if _alnum(e.service.code) == code] or candidates
++    if not candidates:
++        return None
++    if amount is not None:
++        for e in candidates:
++            if e.balance_due == amount:
++                return e
++    return candidates[0]
++
++
++def account_is_payable(bill_ref):
++    """Used by the validation URL: is there an unpaid enrolment behind this account number?"""
++    student_id, _ = parse_account(bill_ref)
++    if not student_id:
++        return False
++    return Enrollment.objects.filter(
++        student__student_profile__student_id__iexact=student_id,
++        status__in=OPEN_STATUSES, payment_status__in=UNPAID_STATUSES,
++    ).exists()
++
++
++def _parse_amount(value):
++    try:
++        return Decimal(str(value)).quantize(Decimal("0.01"))
++    except (InvalidOperation, TypeError):
++        return None
++
++
++def _parse_time(value):
++    try:
++        naive = datetime.strptime(str(value), "%Y%m%d%H%M%S")
++    except (TypeError, ValueError):
++        return None
++    return timezone.make_aware(naive, timezone.get_fixed_timezone(180))  # M-PESA reports EAT (UTC+3)
++
++
++def record_confirmation(payload):
++    """Store a confirmation callback. Returns (transaction, created). Safe to call twice for the same TransID."""
++    trans_id = str(payload.get("TransID", "")).strip().upper()
++    amount = _parse_amount(payload.get("TransAmount"))
++    if not trans_id or amount is None:
++        raise ValueError("Callback is missing TransID or TransAmount.")
++    names = " ".join(n for n in (str(payload.get(k) or "").strip() for k in ("FirstName", "MiddleName", "LastName")) if n)
++    return MpesaTransaction.objects.get_or_create(trans_id=trans_id, defaults={
++        "transaction_type": str(payload.get("TransactionType", ""))[:40],
++        "trans_time": _parse_time(payload.get("TransTime")),
++        "amount": amount,
++        "business_short_code": str(payload.get("BusinessShortCode", ""))[:20],
++        "bill_ref_number": str(payload.get("BillRefNumber", "")).strip()[:64],
++        "invoice_number": str(payload.get("InvoiceNumber", ""))[:64],
++        "org_account_balance": str(payload.get("OrgAccountBalance", ""))[:40],
++        "third_party_trans_id": str(payload.get("ThirdPartyTransID", ""))[:64],
++        "msisdn": str(payload.get("MSISDN", ""))[:128],
++        "payer_name": names[:150],
++        "raw_payload": payload,
++    })
++
++
++@transaction.atomic
++def apply_transaction(tx, enrollment, by=None, request=None):
++    """Credit a transaction to an enrolment and confirm it once the fee is covered."""
++    tx = MpesaTransaction.objects.select_for_update().get(pk=tx.pk)
++    if tx.is_applied:
++        raise ValueError(f"{tx.trans_id} has already been applied.")
++    enrollment = Enrollment.objects.select_for_update().select_related("student", "service").get(pk=enrollment.pk)
++
++    enrollment.amount_paid = (enrollment.amount_paid or Decimal("0")) + tx.amount
++    enrollment.payment_reference = tx.trans_id
++    enrollment.payment_phone = tx.msisdn[:30]
++    enrollment.payment_submitted_at = enrollment.payment_submitted_at or timezone.now()
++    fully_paid = enrollment.amount_paid >= enrollment.amount_due
++    if fully_paid:
++        enrollment.payment_status = Enrollment.PaymentStatus.CONFIRMED
++        enrollment.payment_confirmed_at = timezone.now()
++        enrollment.payment_confirmed_by = by
++        tx.status = MpesaTransaction.Status.OVERPAID if enrollment.amount_paid > enrollment.amount_due else MpesaTransaction.Status.MATCHED
++    else:
++        enrollment.payment_status = Enrollment.PaymentStatus.PARTIAL
++        tx.status = MpesaTransaction.Status.PARTIAL
++    enrollment.save(update_fields=[
++        "amount_paid", "payment_reference", "payment_phone", "payment_submitted_at",
++        "payment_status", "payment_confirmed_at", "payment_confirmed_by",
++    ])
++
++    tx.enrollment = enrollment
++    tx.applied_at = timezone.now()
++    tx.applied_by = by
++    if tx.status == MpesaTransaction.Status.OVERPAID:
++        tx.note = f"Overpaid by KES {enrollment.amount_paid - enrollment.amount_due:,.2f}. Refund or credit manually."
++    tx.save(update_fields=["status", "enrollment", "applied_at", "applied_by", "note"])
++
++    transaction.on_commit(lambda: _notify_applied(tx, enrollment, request))
++    return tx
++
++
++def _notify_applied(tx, enrollment, request):
++    if enrollment.payment_status == Enrollment.PaymentStatus.CONFIRMED:
++        notifications.payment_confirmed(enrollment, request)
++    else:
++        notifications.payment_partial(enrollment, tx, request)
++    if tx.status == MpesaTransaction.Status.OVERPAID:
++        notifications.notify_admins(
++            "M-PESA overpayment",
++            f"{tx.trans_id}: {enrollment.student.full_name} paid KES {tx.amount} for {enrollment.service.code}. {tx.note}",
++        )
++
++
++def process_confirmation(tx, request=None):
++    """Auto-match a freshly recorded transaction. Leaves it 'unmatched' for an admin if no enrolment fits."""
++    with transaction.atomic():
++        enrollment = find_enrollment(tx.bill_ref_number, tx.amount)
++        if enrollment is not None:
++            return apply_transaction(tx, enrollment, request=request)
++        tx.status = MpesaTransaction.Status.UNMATCHED
++        tx.note = "No unpaid enrolment matches this account number."
++        tx.save(update_fields=["status", "note"])
++    notifications.notify_admins(
++        "M-PESA payment needs review",
++        f"{tx.trans_id}: KES {tx.amount} from {tx.payer_name or 'unknown payer'} with account "
++        f"'{tx.bill_ref_number}' could not be matched to an enrolment. Assign it in the management portal.",
++    )
++    return tx
+diff --git a/payments/tests.py b/payments/tests.py
+new file mode 100644
+index 0000000..5790a10
+--- /dev/null
++++ b/payments/tests.py
+@@ -0,0 +1,282 @@
++import json
++from decimal import Decimal
++from io import BytesIO, StringIO
++from unittest import mock
++
++from django.core import mail
++from django.core.cache import cache
++from django.core.management import call_command
++from django.test import TestCase, override_settings
++from django.urls import reverse
++
++from accounts.models import StudentProfile, User
++from learning.models import Enrollment
++from services.models import Service
++
++from . import daraja, services
++from .models import MpesaTransaction
++
++TOKEN = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
++MPESA = {
++    "ENVIRONMENT": "sandbox", "CONSUMER_KEY": "key", "CONSUMER_SECRET": "secret", "SHORTCODE": "600984",
++    "API_VERSION": "v2", "RESPONSE_TYPE": "Completed", "CALLBACK_TOKEN": TOKEN,
++    "CALLBACK_BASE_URL": "https://aiforwardafrica.com", "VALIDATE_ACCOUNT": False, "ALLOWED_IPS": [],
++    "TRUST_X_FORWARDED_FOR": False, "TIMEOUT": 5,
++}
++
++
++def payload(trans_id="SLK4H7XQ2P", amount="3500.00", account="AFA-2026-0001", **extra):
++    data = {
++        "TransactionType": "Pay Bill", "TransID": trans_id, "TransTime": "20261219101530", "TransAmount": amount,
++        "BusinessShortCode": "600984", "BillRefNumber": account, "InvoiceNumber": "", "OrgAccountBalance": "49197.00",
++        "ThirdPartyTransID": "", "MSISDN": "2547 ***** 149", "FirstName": "Amina", "MiddleName": "", "LastName": "Kamau",
++    }
++    data.update(extra)
++    return data
++
++
++@override_settings(MPESA=MPESA, MPESA_ENABLED=True, STUDENT_ID_PREFIX="AFA")
++class C2BCallbackTests(TestCase):
++    @classmethod
++    def setUpTestData(cls):
++        call_command("seed_site", verbosity=0)
++        cls.lvl1 = Service.objects.get(code="LVL-1")   # KES 3,500
++        cls.lvl2 = Service.objects.get(code="LVL-2")   # KES 5,000
++        cls.admin = User.objects.create_superuser(email="admin@example.com", password="x", full_name="Admin")
++
++    def setUp(self):
++        self.user = User.objects.create_user(email="amina@example.com", password="x", full_name="Amina Kamau")
++        self.profile = StudentProfile.objects.create(user=self.user, status="approved")
++        self.profile.student_id = "AFA-2026-0001"
++        self.profile.save(update_fields=["student_id"])
++        self.enrollment = Enrollment.objects.create(student=self.user, service=self.lvl1, amount_due=self.lvl1.fee,
++                                                    status="active")
++        mail.outbox.clear()
++
++    def confirm(self, data, token=TOKEN, **headers):
++        with self.captureOnCommitCallbacks(execute=True):
++            return self.client.post(reverse("payments:c2b_confirmation", args=[token]), json.dumps(data),
++                                    content_type="application/json", **headers)
++
++    def test_full_payment_confirms_enrolment_and_emails_student(self):
++        response = self.confirm(payload())
++        self.assertEqual(response.json(), {"ResultCode": "0", "ResultDesc": "Accepted"})
++        self.enrollment.refresh_from_db()
++        self.assertEqual(self.enrollment.payment_status, "confirmed")
++        self.assertEqual(self.enrollment.amount_paid, Decimal("3500.00"))
++        self.assertEqual(self.enrollment.payment_reference, "SLK4H7XQ2P")
++        tx = MpesaTransaction.objects.get()
++        self.assertEqual((tx.status, tx.enrollment, tx.payer_name), ("matched", self.enrollment, "Amina Kamau"))
++        self.assertEqual(tx.trans_time.year, 2026)
++        self.assertIsNone(tx.applied_by)
++        self.assertTrue(any("Payment confirmed" in m.subject and m.to == ["amina@example.com"] for m in mail.outbox))
++
++    def test_account_number_is_forgiving(self):
++        for ref in ("afa20260001", " AFA 2026 0001 ", "Afa-2026-0001"):
++            self.assertEqual(services.parse_account(ref), ("AFA-2026-0001", None))
++        self.assertEqual(services.parse_account("AFA-2026-0001-LVL2"), ("AFA-2026-0001", "LVL2"))
++        self.assertEqual(services.parse_account("0712345678"), (None, None))
++        self.confirm(payload(account="afa20260001"))
++        self.enrollment.refresh_from_db()
++        self.assertEqual(self.enrollment.payment_status, "confirmed")
++
++    def test_programme_code_targets_specific_enrolment(self):
++        second = Enrollment.objects.create(student=self.user, service=self.lvl2, amount_due=self.lvl2.fee)
++        self.confirm(payload(amount="5000", account="AFA-2026-0001-LVL2"))
++        second.refresh_from_db(); self.enrollment.refresh_from_db()
++        self.assertEqual((second.payment_status, self.enrollment.payment_status), ("confirmed", "unpaid"))
++
++    def test_amount_picks_matching_enrolment(self):
++        second = Enrollment.objects.create(student=self.user, service=self.lvl2, amount_due=self.lvl2.fee)
++        self.confirm(payload(amount="5000"))
++        second.refresh_from_db()
++        self.assertEqual(second.payment_status, "confirmed")
++
++    def test_part_payments_accumulate(self):
++        self.confirm(payload(trans_id="AAA1111111", amount="1500"))
++        self.enrollment.refresh_from_db()
++        self.assertEqual((self.enrollment.payment_status, self.enrollment.balance_due), ("partial", Decimal("2000.00")))
++        self.assertTrue(any("Part payment" in m.subject for m in mail.outbox))
++        self.confirm(payload(trans_id="BBB2222222", amount="2000"))
++        self.enrollment.refresh_from_db()
++        self.assertEqual((self.enrollment.payment_status, self.enrollment.amount_paid), ("confirmed", Decimal("3500.00")))
++        self.assertEqual(list(MpesaTransaction.objects.order_by("received_at").values_list("status", flat=True)),
++                         ["partial", "matched"])
++
++    def test_overpayment_is_flagged(self):
++        self.confirm(payload(amount="4000"))
++        tx = MpesaTransaction.objects.get()
++        self.assertEqual(tx.status, "overpaid")
++        self.assertIn("500.00", tx.note)
++
++    def test_duplicate_callback_is_idempotent(self):
++        self.confirm(payload())
++        self.confirm(payload())
++        self.assertEqual(MpesaTransaction.objects.count(), 1)
++        self.enrollment.refresh_from_db()
++        self.assertEqual(self.enrollment.amount_paid, Decimal("3500.00"))
++
++    def test_wrong_token_and_bad_json_rejected(self):
++        self.assertEqual(self.confirm(payload(), token="wrong").status_code, 403)
++        response = self.client.post(reverse("payments:c2b_confirmation", args=[TOKEN]), "not json",
++                                    content_type="application/json")
++        self.assertEqual(response.status_code, 400)
++        self.assertEqual(self.client.get(reverse("payments:c2b_confirmation", args=[TOKEN])).status_code, 405)
++        self.assertFalse(MpesaTransaction.objects.exists())
++
++    def test_ip_allow_list(self):
++        with override_settings(MPESA={**MPESA, "ALLOWED_IPS": ["196.201.214.200"]}):
++            self.assertEqual(self.confirm(payload(), REMOTE_ADDR="10.0.0.1").status_code, 403)
++            self.assertEqual(self.confirm(payload(), REMOTE_ADDR="196.201.214.200").status_code, 200)
++        with override_settings(MPESA={**MPESA, "ALLOWED_IPS": ["196.201.214.200"], "TRUST_X_FORWARDED_FOR": True}):
++            ok = self.confirm(payload(trans_id="XFF0000001"), REMOTE_ADDR="127.0.0.1",
++                              HTTP_X_FORWARDED_FOR="196.201.214.200, 10.0.0.2")
++            self.assertEqual(ok.status_code, 200)
++
++    def test_unmatched_payment_then_admin_assigns(self):
++        self.confirm(payload(account="WRONG123"))
++        tx = MpesaTransaction.objects.get()
++        self.assertEqual(tx.status, "unmatched")
++        self.assertTrue(any("needs review" in m.subject for m in mail.outbox))
++        self.client.force_login(self.admin)
++        self.assertContains(self.client.get(reverse("portal:mpesa") + "?status=unmatched"), "WRONG123")
++        with self.captureOnCommitCallbacks(execute=True):
++            self.client.post(reverse("portal:mpesa_action", args=[tx.pk]), {"action": "assign", "account": "AFA-2026-0001"})
++        tx.refresh_from_db(); self.enrollment.refresh_from_db()
++        self.assertEqual((tx.status, tx.applied_by), ("matched", self.admin))
++        self.assertEqual(self.enrollment.payment_status, "confirmed")
++
++    def test_admin_ignore_and_reopen(self):
++        self.confirm(payload(account="RENT-JULY"))
++        tx = MpesaTransaction.objects.get()
++        self.client.force_login(self.admin)
++        self.client.post(reverse("portal:mpesa_action", args=[tx.pk]), {"action": "ignore"})
++        tx.refresh_from_db(); self.assertEqual(tx.status, "ignored")
++        self.client.post(reverse("portal:mpesa_action", args=[tx.pk]), {"action": "reopen"})
++        tx.refresh_from_db(); self.assertEqual(tx.status, "unmatched")
++
++    def test_student_entering_receipt_applies_waiting_payment(self):
++        self.confirm(payload(trans_id="QWE1234567", account="typo"))
++        self.client.force_login(self.user)
++        with self.captureOnCommitCallbacks(execute=True):
++            self.client.post(reverse("learning:submit_payment", args=[self.enrollment.pk]),
++                             {"payment_reference": "qwe1234567", "payment_phone": ""})
++        self.enrollment.refresh_from_db()
++        self.assertEqual(self.enrollment.payment_status, "confirmed")
++        self.assertEqual(MpesaTransaction.objects.get().status, "matched")
++
++    def test_receipt_already_used_elsewhere_is_refused(self):
++        other_user = User.objects.create_user(email="o@example.com", password="x", full_name="Other")
++        StudentProfile.objects.create(user=other_user, status="approved")
++        other = Enrollment.objects.create(student=other_user, service=self.lvl1, amount_due=self.lvl1.fee)
++        self.confirm(payload())  # applied to Amina
++        self.client.force_login(other_user)
++        self.client.post(reverse("learning:submit_payment", args=[other.pk]), {"payment_reference": "SLK4H7XQ2P"})
++        other.refresh_from_db()
++        self.assertEqual(other.payment_status, "unpaid")
++
++    def test_applied_receipt_cannot_be_resubmitted(self):
++        self.confirm(payload(trans_id="PART000002", amount="1000"))
++        self.client.force_login(self.user)
++        page = self.client.get(self.enrollment.get_absolute_url())
++        self.assertNotContains(page, 'value="PART000002"')
++        self.client.post(reverse("learning:submit_payment", args=[self.enrollment.pk]), {"payment_reference": "PART000002"})
++        self.enrollment.refresh_from_db()
++        self.assertEqual(self.enrollment.payment_status, "partial")
++
++    def test_paid_enrolments_are_not_paid_twice(self):
++        self.enrollment.confirm_payment(self.admin)
++        self.confirm(payload(trans_id="NEW0000001"))
++        self.assertEqual(MpesaTransaction.objects.get().status, "unmatched")
++
++    def test_validation_endpoint(self):
++        url = reverse("payments:c2b_validation", args=[TOKEN])
++        post = lambda data: self.client.post(url, json.dumps(data), content_type="application/json").json()
++        self.assertEqual(post(payload(account="nobody"))["ResultCode"], "0")  # checking off: accept all
++        with override_settings(MPESA={**MPESA, "VALIDATE_ACCOUNT": True}):
++            self.assertEqual(post(payload(account="nobody"))["ResultCode"], "C2B00012")
++            self.assertEqual(post(payload(account="AFA20260001"))["ResultCode"], "0")
++        self.assertFalse(MpesaTransaction.objects.exists())  # validation never records a payment
++
++    def test_learner_page_shows_paybill_and_balance(self):
++        self.confirm(payload(trans_id="PART000001", amount="1000"))
++        self.client.force_login(self.user)
++        page = self.client.get(self.enrollment.get_absolute_url())
++        self.assertContains(page, "600984")
++        self.assertContains(page, "AFA-2026-0001")
++        self.assertContains(page, "KES 2,500")          # balance
++        self.assertContains(page, "confirmed automatically")
++
++
++@override_settings(MPESA=MPESA)
++class DarajaClientTests(TestCase):
++    def setUp(self):
++        cache.clear()
++
++    def fake_urlopen(self, responses, calls):
++        class Resp:
++            def __init__(self, body): self.body = body
++            def read(self): return json.dumps(self.body).encode()
++            def __enter__(self): return self
++            def __exit__(self, *a): return False
++
++        def _open(req, timeout=None):
++            calls.append(req)
++            return Resp(responses.pop(0))
++        return _open
++
++    def test_token_is_cached_and_register_sends_expected_payload(self):
++        calls = []
++        responses = [{"access_token": "tok", "expires_in": "3599"},
++                     {"OriginatorCoversationID": "1", "ResponseCode": "0", "ResponseDescription": "Success"}]
++        with mock.patch("urllib.request.urlopen", self.fake_urlopen(responses, calls)):
++            result = daraja.register_c2b_urls()
++        self.assertEqual(result["ResponseCode"], "0")
++        token_req, register_req = calls
++        self.assertTrue(token_req.full_url.startswith("https://sandbox.safaricom.co.ke/oauth/v1/generate"))
++        self.assertTrue(token_req.headers["Authorization"].startswith("Basic "))
++        self.assertEqual(register_req.full_url, "https://sandbox.safaricom.co.ke/mpesa/c2b/v2/registerurl")
++        self.assertEqual(register_req.headers["Authorization"], "Bearer tok")
++        body = json.loads(register_req.data)
++        self.assertEqual(body["ShortCode"], "600984")
++        self.assertEqual(body["ResponseType"], "Completed")
++        self.assertEqual(body["ConfirmationURL"], f"https://aiforwardafrica.com/payments/c2b/{TOKEN}/confirmation/")
++        self.assertEqual(body["ValidationURL"], f"https://aiforwardafrica.com/payments/c2b/{TOKEN}/validation/")
++        self.assertEqual(cache.get(daraja.TOKEN_CACHE_KEY), "tok")
++
++    def test_simulate_payload_and_production_guard(self):
++        calls = []
++        cache.set(daraja.TOKEN_CACHE_KEY, "tok")
++        with mock.patch("urllib.request.urlopen", self.fake_urlopen([{"ResponseCode": "0"}], calls)):
++            daraja.simulate_c2b(3500, "254708374149", "AFA-2026-0001")
++        body = json.loads(calls[0].data)
++        self.assertEqual(body, {"ShortCode": "600984", "CommandID": "CustomerPayBillOnline", "Amount": 3500,
++                                "Msisdn": "254708374149", "BillRefNumber": "AFA-2026-0001"})
++        with override_settings(MPESA={**MPESA, "ENVIRONMENT": "production"}):
++            with self.assertRaises(daraja.DarajaError):
++                daraja.simulate_c2b(1, "254708374149", "x")
++
++    def test_forbidden_callback_urls(self):
++        for bad in ("https://mpesa.example.com/payments/c2b/x/confirmation/",
++                    "https://example.com/payments/c2b/execX/confirmation/",
++                    "https://localhost:8000/payments/c2b/x/confirmation/"):
++            with self.assertRaises(daraja.DarajaError):
++                daraja.check_callback_url(bad)
++        with override_settings(MPESA={**MPESA, "ENVIRONMENT": "production"}):
++            with self.assertRaises(daraja.DarajaError):
++                daraja.check_callback_url("http://example.com/payments/c2b/x/confirmation/")
++        daraja.check_callback_url("https://aiforwardafrica.com/payments/c2b/abc123/confirmation/")
++
++    def test_http_error_becomes_daraja_error(self):
++        import urllib.error
++
++        def boom(req, timeout=None):
++            raise urllib.error.HTTPError(req.full_url, 400, "Bad", {}, BytesIO(b'{"errorMessage":"Invalid"}'))
++        with mock.patch("urllib.request.urlopen", boom):
++            with self.assertRaises(daraja.DarajaError):
++                daraja.get_access_token()
++
++    def test_register_command_dry_run(self):
++        out = StringIO()
++        call_command("mpesa_register_urls", "--dry-run", "--base-url", "https://abc.example.org", stdout=out)
++        self.assertIn(f"https://abc.example.org/payments/c2b/{TOKEN}/confirmation/", out.getvalue())
+diff --git a/payments/urls.py b/payments/urls.py
+new file mode 100644
+index 0000000..9116c9b
+--- /dev/null
++++ b/payments/urls.py
+@@ -0,0 +1,12 @@
++from django.urls import path
++
++from . import views
++
++app_name = "payments"
++
++# Daraja rejects URLs containing "mpesa", "safaricom", "exe", "cmd", "sql" or "query",
++# so these paths deliberately avoid those words.
++urlpatterns = [
++    path("c2b/<str:token>/confirmation/", views.c2b_confirmation, name="c2b_confirmation"),
++    path("c2b/<str:token>/validation/", views.c2b_validation, name="c2b_validation"),
++]
+diff --git a/payments/views.py b/payments/views.py
+new file mode 100644
+index 0000000..1192249
+--- /dev/null
++++ b/payments/views.py
+@@ -0,0 +1,86 @@
++"""Endpoints Safaricom calls for C2B payments.
++
++Both URLs contain MPESA_CALLBACK_TOKEN, and requests can also be limited to
++Safaricom's IP addresses with MPESA_ALLOWED_IPS. Daraja does not sign callbacks.
++"""
++import json
++import logging
++
++from django.conf import settings
++from django.http import HttpResponseForbidden, JsonResponse
++from django.utils.crypto import constant_time_compare
++from django.views.decorators.csrf import csrf_exempt
++from django.views.decorators.http import require_POST
++
++from . import services
++
++logger = logging.getLogger(__name__)
++
++ACCEPT = {"ResultCode": "0", "ResultDesc": "Accepted"}
++REJECT_ACCOUNT = {"ResultCode": "C2B00012", "ResultDesc": "Rejected"}  # Invalid account number
++REJECT_OTHER = {"ResultCode": "C2B00016", "ResultDesc": "Rejected"}
++
++
++def _client_ip(request):
++    if settings.MPESA["TRUST_X_FORWARDED_FOR"]:
++        forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
++        if forwarded:
++            return forwarded.split(",")[0].strip()
++    return request.META.get("REMOTE_ADDR", "")
++
++
++def _authorised(request, token):
++    expected = settings.MPESA["CALLBACK_TOKEN"]
++    if not expected or not constant_time_compare(token, expected):
++        return False
++    allowed = settings.MPESA["ALLOWED_IPS"]
++    if allowed and _client_ip(request) not in allowed:
++        logger.warning("Rejected M-PESA callback from unlisted IP %s", _client_ip(request))
++        return False
++    return True
++
++
++def _payload(request):
++    try:
++        data = json.loads(request.body.decode() or "{}")
++    except (UnicodeDecodeError, ValueError):
++        return None
++    return data if isinstance(data, dict) else None
++
++
++@csrf_exempt
++@require_POST
++def c2b_validation(request, token):
++    """Called before M-PESA completes the payment (only if Safaricom enabled external validation)."""
++    if not _authorised(request, token):
++        return HttpResponseForbidden()
++    payload = _payload(request)
++    if payload is None:
++        return JsonResponse(REJECT_OTHER)
++    if settings.MPESA["VALIDATE_ACCOUNT"] and not services.account_is_payable(payload.get("BillRefNumber")):
++        logger.info("Rejected C2B payment for unknown account %r", payload.get("BillRefNumber"))
++        return JsonResponse(REJECT_ACCOUNT)
++    return JsonResponse(ACCEPT)
++
++
++@csrf_exempt
++@require_POST
++def c2b_confirmation(request, token):
++    """Called after a successful payment. Always acknowledged so Safaricom stops retrying."""
++    if not _authorised(request, token):
++        return HttpResponseForbidden()
++    payload = _payload(request)
++    if payload is None:
++        return JsonResponse({"ResultCode": "1", "ResultDesc": "Invalid JSON"}, status=400)
++    try:
++        tx, created = services.record_confirmation(payload)
++    except ValueError as exc:
++        logger.error("Bad C2B confirmation: %s · %s", exc, payload)
++        return JsonResponse({"ResultCode": "1", "ResultDesc": str(exc)}, status=400)
++
++    if created:
++        try:
++            services.process_confirmation(tx, request)
++        except Exception:  # never fail the acknowledgement; the payment is stored for review
++            logger.exception("Could not auto-match M-PESA transaction %s", tx.trans_id)
++    return JsonResponse(ACCEPT)
+diff --git a/portal/context_processors.py b/portal/context_processors.py
+index 2d28852..def9468 100644
+--- a/portal/context_processors.py
++++ b/portal/context_processors.py
+@@ -6,6 +6,7 @@ def portal_counts(request):
+     from core.models import ContactMessage, CorporateInquiry
+     from learning.models import Enrollment
+     from organisations.models import Organisation
++    from payments.models import MpesaTransaction
+ 
+     return {
+         "nav_counts": {
+@@ -13,6 +14,7 @@ def portal_counts(request):
+             "enrollments": Enrollment.objects.filter(status=Enrollment.Status.PENDING).count(),
+             "payments": Enrollment.objects.filter(payment_status=Enrollment.PaymentStatus.SUBMITTED).count(),
+             "organisations": Organisation.objects.filter(status=Organisation.Status.PENDING).count(),
++            "mpesa": MpesaTransaction.objects.filter(status=MpesaTransaction.Status.UNMATCHED).count(),
+             "inbox": ContactMessage.objects.filter(is_read=False).count()
+             + CorporateInquiry.objects.filter(status=CorporateInquiry.Status.NEW).count(),
+         }
+diff --git a/portal/urls.py b/portal/urls.py
+index e5e1acf..f0d844e 100644
+--- a/portal/urls.py
++++ b/portal/urls.py
+@@ -31,6 +31,10 @@ urlpatterns = [
+     path("certificates/", views.certificate_list, name="certificates"),
+     path("certificates/<int:pk>/action/", views.certificate_action, name="certificate_action"),
+ 
++    # M-PESA (Daraja C2B)
++    path("mpesa/", views.mpesa_list, name="mpesa"),
++    path("mpesa/<int:pk>/action/", views.mpesa_action, name="mpesa_action"),
++
+     # Organisations
+     path("organisations/", views.organisation_list, name="organisations"),
+     path("organisations/<int:pk>/", views.organisation_detail, name="organisation_detail"),
+diff --git a/portal/views.py b/portal/views.py
+index 443f299..d408f5e 100644
+--- a/portal/views.py
++++ b/portal/views.py
+@@ -1,10 +1,11 @@
+ import csv
+ from datetime import timedelta
+ 
++from django.conf import settings
+ from django.contrib import messages
+ from django.core.paginator import Paginator
+ from django.db import transaction
+-from django.db.models import Count, Q, Sum
++from django.db.models import Count, F, Q, Sum
+ from django.db.models.functions import TruncMonth
+ from django.http import HttpResponse
+ from django.shortcuts import get_object_or_404, redirect, render
+@@ -18,6 +19,9 @@ from core.models import ContactMessage, CorporateInquiry, SiteSettings
+ from core.utils import redirect_back
+ from learning.models import Certificate, Enrollment
+ from organisations.models import Organisation
++from payments import daraja
++from payments import services as mpesa
++from payments.models import MpesaTransaction
+ from services.forms import ServiceForm, UnitFormSet
+ from services.models import Service
+ 
+@@ -35,10 +39,10 @@ def _paginate(request, queryset, per_page=25):
+ def overview(request):
+     profiles = StudentProfile.objects.all()
+     enrollments = Enrollment.objects.all()
+-    paid = enrollments.filter(payment_status=Enrollment.PaymentStatus.CONFIRMED)
+     outstanding = enrollments.filter(
+         status__in=[Enrollment.Status.PENDING, Enrollment.Status.ACTIVE, Enrollment.Status.COMPLETED],
+-        payment_status__in=[Enrollment.PaymentStatus.UNPAID, Enrollment.PaymentStatus.SUBMITTED],
++        payment_status__in=[Enrollment.PaymentStatus.UNPAID, Enrollment.PaymentStatus.SUBMITTED,
++                            Enrollment.PaymentStatus.PARTIAL],
+     )
+ 
+     stats = {
+@@ -46,8 +50,9 @@ def overview(request):
+         "pending_students": profiles.filter(status=StudentProfile.Status.PENDING).count(),
+         "active_enrollments": enrollments.filter(status=Enrollment.Status.ACTIVE).count(),
+         "pending_enrollments": enrollments.filter(status=Enrollment.Status.PENDING).count(),
+-        "revenue": paid.aggregate(t=Sum("amount_due"))["t"] or 0,
+-        "outstanding": outstanding.aggregate(t=Sum("amount_due"))["t"] or 0,
++        "revenue": enrollments.aggregate(t=Sum("amount_paid"))["t"] or 0,
++        "outstanding": outstanding.aggregate(t=Sum(F("amount_due") - F("amount_paid")))["t"] or 0,
++        "unmatched_mpesa": MpesaTransaction.objects.filter(status=MpesaTransaction.Status.UNMATCHED).count(),
+         "certificates": Certificate.objects.filter(is_revoked=False).count(),
+         "services": Service.objects.filter(is_active=True).count(),
+         "organisations": Organisation.objects.filter(status=Organisation.Status.APPROVED).count(),
+@@ -481,6 +486,74 @@ def inquiry_status(request, pk):
+     return redirect_back(request, "/manage/inbox/?tab=inquiries")
+ 
+ 
++# ---------------------------------------------------------------------------
++# M-PESA transactions (Daraja C2B)
++# ---------------------------------------------------------------------------
++@staff_required
++def mpesa_list(request):
++    qs = MpesaTransaction.objects.select_related(
++        "enrollment__student__student_profile", "enrollment__service", "applied_by"
++    )
++    status = request.GET.get("status", "")
++    q = request.GET.get("q", "").strip()
++    if status:
++        qs = qs.filter(status=status)
++    if q:
++        qs = qs.filter(Q(trans_id__icontains=q) | Q(bill_ref_number__icontains=q) | Q(payer_name__icontains=q)
++                       | Q(enrollment__student__full_name__icontains=q))
++    totals = MpesaTransaction.objects.filter(status__in=MpesaTransaction.APPLIED).aggregate(t=Sum("amount"))
++    try:
++        token = settings.MPESA["CALLBACK_TOKEN"]
++        callback_urls = [u.replace(token, token[:4] + "…") for u in daraja.callback_urls()]
++        callback_error = ""
++    except daraja.DarajaError as exc:
++        callback_urls, callback_error = [], str(exc)
++    return render(request, "portal/mpesa_list.html", {
++        "callback_urls": callback_urls, "callback_error": callback_error,
++        "section": "mpesa", "page": _paginate(request, qs), "status": status, "q": q,
++        "statuses": MpesaTransaction.Status.choices, "applied_total": totals["t"] or 0,
++        "unmatched": MpesaTransaction.objects.filter(status=MpesaTransaction.Status.UNMATCHED).count(),
++        "mpesa_enabled": settings.MPESA_ENABLED, "mpesa": settings.MPESA,
++    })
++
++
++@require_POST
++@staff_required
++def mpesa_action(request, pk):
++    tx = get_object_or_404(MpesaTransaction, pk=pk)
++    action = request.POST.get("action")
++    if tx.is_applied:
++        messages.info(request, f"{tx.trans_id} is already applied to an enrolment.")
++    elif action == "assign":
++        account = request.POST.get("account", "").strip()
++        with transaction.atomic():
++            enrollment = mpesa.find_enrollment(account, tx.amount)
++            if enrollment is None:
++                messages.error(request, f"No unpaid enrolment found for '{account}'. Use a Student ID such as AFA-2026-0001.")
++            else:
++                mpesa.apply_transaction(tx, enrollment, by=request.user, request=request)
++                messages.success(request, f"{tx.trans_id} applied to {enrollment.student.full_name} · {enrollment.service.code}.")
++    elif action == "retry":
++        mpesa.process_confirmation(tx, request)
++        tx.refresh_from_db()
++        if tx.is_applied:
++            messages.success(request, f"{tx.trans_id} matched and applied.")
++        else:
++            messages.warning(request, f"Still no match for account '{tx.bill_ref_number}'.")
++    elif action == "ignore":
++        tx.status = MpesaTransaction.Status.IGNORED
++        tx.note = request.POST.get("note", "").strip() or f"Ignored by {request.user.get_short_name()}"
++        tx.save(update_fields=["status", "note"])
++        messages.success(request, f"{tx.trans_id} marked as ignored.")
++    elif action == "reopen":
++        tx.status = MpesaTransaction.Status.UNMATCHED
++        tx.save(update_fields=["status"])
++        messages.success(request, f"{tx.trans_id} reopened for review.")
++    else:
++        messages.error(request, "Unknown action.")
++    return redirect_back(request, "portal:mpesa")
++
++
+ # ---------------------------------------------------------------------------
+ # Site settings
+ # ---------------------------------------------------------------------------
+diff --git a/templates/learning/dashboard.html b/templates/learning/dashboard.html
+index 111a9f9..87c52b7 100644
+--- a/templates/learning/dashboard.html
++++ b/templates/learning/dashboard.html
+@@ -45,7 +45,7 @@
+           </div>
+           <div class="flex">
+             <a class="btn btn-sm {% if e.can_study %}btn-primary{% else %}btn-outline{% endif %}" href="{{ e.get_absolute_url }}">{% if e.can_study %}Continue learning{% else %}View details{% endif %}</a>
+-            {% if not e.is_paid and e.status != "rejected" and e.status != "cancelled" and e.payment_status != "submitted" %}<a class="btn btn-sm btn-outline" href="{{ e.get_absolute_url }}#payment">Pay {{ e.amount_due|money }}</a>{% endif %}
++            {% if not e.is_paid and e.status != "rejected" and e.status != "cancelled" and e.payment_status != "submitted" and not e.organisation %}<a class="btn btn-sm btn-outline" href="{{ e.get_absolute_url }}#payment">Pay {{ e.balance_due|money }}{% if e.amount_paid %} balance{% endif %}</a>{% endif %}
+           </div>
+         </div>
+         {% empty %}
+@@ -99,13 +99,13 @@
+         {% endfor %}
+       </div>
+ 
+-      {% if site.mpesa_paybill %}
++      {% with paybill=site.mpesa_paybill|default:mpesa_shortcode %}{% if paybill %}
+       <div class="card">
+         <h3 class="mb-1">Paying with M-PESA</h3>
+-        <p class="small muted">Paybill / Till <strong class="mono" style="color:var(--ink)">{{ site.mpesa_paybill }}</strong>. {{ site.mpesa_account_hint }}</p>
+-        <p class="small muted mb-0">Then enter the transaction code on your programme page.</p>
++        <p class="small muted">Pay Bill <strong class="mono" style="color:var(--ink)">{{ paybill }}</strong>, account number <strong class="mono" style="color:var(--ink)">{{ profile.student_id }}</strong>.</p>
++        <p class="small muted mb-0">{% if mpesa_auto %}Payments are confirmed automatically. Paying for a specific programme? Add its code, e.g. {{ profile.student_id }}-LVL2.{% else %}Then enter the transaction code on your programme page.{% endif %}</p>
+       </div>
+-      {% endif %}
++      {% endif %}{% endwith %}
+     </aside>
+   </div>
+ </div>
+diff --git a/templates/learning/enrollment_detail.html b/templates/learning/enrollment_detail.html
+index 34953b0..8b31ad4 100644
+--- a/templates/learning/enrollment_detail.html
++++ b/templates/learning/enrollment_detail.html
+@@ -66,6 +66,7 @@
+         <h3 class="mb-2">Tuition &amp; payment</h3>
+         <dl class="kv">
+           <dt>Amount</dt><dd class="mono">{{ enrollment.amount_due|money }}</dd>
++          {% if enrollment.amount_paid and not enrollment.is_paid %}<dt>Paid so far</dt><dd class="mono">{{ enrollment.amount_paid|money }}</dd><dt>Balance</dt><dd class="mono">{{ enrollment.balance_due|money }}</dd>{% endif %}
+           <dt>Status</dt><dd><span class="badge {{ enrollment.payment_status|status_class }}">{{ enrollment.get_payment_status_display }}</span></dd>
+           {% if enrollment.payment_reference %}<dt>Reference</dt><dd class="mono">{{ enrollment.payment_reference }}</dd>{% endif %}
+           {% if enrollment.organisation %}<dt>Sponsor</dt><dd>{{ enrollment.organisation.name }}</dd>{% endif %}
+@@ -75,10 +76,19 @@
+           {% if enrollment.payment_status == "submitted" %}
+             <p class="small muted mt-2 mb-0">We received your code and will confirm it shortly. You can correct it below if needed.</p>
+           {% else %}
++            {% with paybill=site.mpesa_paybill|default:mpesa_shortcode %}
+             <div class="callout mt-2 small">
+-              {% if site.mpesa_paybill %}Pay <strong>{{ enrollment.amount_due|money }}</strong> via M-PESA Paybill / Till <strong class="mono">{{ site.mpesa_paybill }}</strong>. {{ site.mpesa_account_hint }} <span class="mono">({{ enrollment.student.student_profile.student_id }})</span>{% else %}Pay <strong>{{ enrollment.amount_due|money }}</strong> via M-PESA using the details shared by admissions, then enter the code below.{% endif %}
++              {% if paybill %}
++                <strong>Lipa na M-PESA → Pay Bill</strong><br>
++                Business no. <strong class="mono">{{ paybill }}</strong><br>
++                Account no. <strong class="mono">{{ enrollment.student.student_profile.student_id }}</strong><br>
++                Amount <strong class="mono">{{ enrollment.balance_due|money }}</strong>
++                {% if mpesa_auto %}<div class="mt-1">Your payment is confirmed automatically within a minute, no need to send the code. Refresh this page after paying.</div>{% endif %}
++              {% else %}Pay <strong>{{ enrollment.balance_due|money }}</strong> via M-PESA using the details shared by admissions, then enter the code below.{% endif %}
+             </div>
++            {% endwith %}
+           {% endif %}
++          {% if mpesa_auto %}<p class="tiny muted mt-2 mb-0">Paid but not showing after a few minutes? Enter the M-PESA code from your SMS:</p>{% endif %}
+           <form method="post" action="{% url 'learning:submit_payment' enrollment.pk %}" class="stack mt-2" novalidate>
+             {% csrf_token %}
+             {% include "partials/field.html" with field=payment_form.payment_reference %}
+diff --git a/templates/portal/_enrollment_actions.html b/templates/portal/_enrollment_actions.html
+index 4ec2cb6..b3aa172 100644
+--- a/templates/portal/_enrollment_actions.html
++++ b/templates/portal/_enrollment_actions.html
+@@ -10,9 +10,9 @@
+     <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+       <button name="action" value="confirm_payment" type="submit">✓ Confirm payment {{ e.payment_reference }}</button>
+       <button name="action" value="reject_payment" type="submit" class="danger">✕ Payment not received</button></form>
+-    {% elif e.payment_status == "unpaid" %}
++    {% elif e.payment_status == "unpaid" or e.payment_status == "partial" %}
+     <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+-      <button name="action" value="confirm_payment" type="submit">Mark as paid (cash / bank)</button>
++      <button name="action" value="confirm_payment" type="submit">Mark as fully paid (cash / bank){% if e.payment_status == "partial" %} · balance {{ e.balance_due|floatformat:0 }}{% endif %}</button>
+       <button name="action" value="waive_payment" type="submit">Waive fee / sponsored</button></form>
+     {% endif %}
+     {% if e.status == "active" %}
+diff --git a/templates/portal/base_portal.html b/templates/portal/base_portal.html
+index 94b906d..048ba69 100644
+--- a/templates/portal/base_portal.html
++++ b/templates/portal/base_portal.html
+@@ -19,6 +19,7 @@
+     <a class="nav{% if section == 'categories' %} active{% endif %}" href="{% url 'portal:categories_list' %}">{% include "partials/icon.html" with name="tag" %} Categories</a>
+     <a class="nav{% if section == 'enrollments' %} active{% endif %}" href="{% url 'portal:enrollments' %}">{% include "partials/icon.html" with name="clipboard" %} Enrolments{% if nav_counts.enrollments or nav_counts.payments %}<span class="count">{{ nav_counts.enrollments|add:nav_counts.payments }}</span>{% endif %}</a>
+     <a class="nav{% if section == 'certificates' %} active{% endif %}" href="{% url 'portal:certificates' %}">{% include "partials/icon.html" with name="award" %} Certificates</a>
++    <a class="nav{% if section == 'mpesa' %} active{% endif %}" href="{% url 'portal:mpesa' %}">{% include "partials/icon.html" with name="smartphone" %} M-PESA{% if nav_counts.mpesa %}<span class="count">{{ nav_counts.mpesa }}</span>{% endif %}</a>
+ 
+     <div class="group">Website</div>
+     <a class="nav{% if section == 'inbox' %} active{% endif %}" href="{% url 'portal:inbox' %}">{% include "partials/icon.html" with name="inbox" %} Inbox{% if nav_counts.inbox %}<span class="count">{{ nav_counts.inbox }}</span>{% endif %}</a>
+diff --git a/templates/portal/enrollment_list.html b/templates/portal/enrollment_list.html
+index bea3a18..be07368 100644
+--- a/templates/portal/enrollment_list.html
++++ b/templates/portal/enrollment_list.html
+@@ -36,7 +36,7 @@
+         <td class="who"><a href="{% url 'portal:student_detail' e.student.student_profile.pk %}"><strong>{{ e.student.full_name }}</strong></a><span class="mono">{{ e.student.student_profile.student_id }}</span>{% if e.organisation %}<span> · {{ e.organisation.name }}</span>{% endif %}</td>
+         <td><span class="tag">{{ e.service.code }}</span> <span class="small">{{ e.get_mode_display }}</span></td>
+         <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>{% if e.has_certificate %}<div class="tiny mono mt-1">{{ e.certificate.certificate_id }}</div>{% endif %}</td>
+-        <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
++        <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{% if e.payment_status == "partial" %}{{ e.amount_paid|money }} of {% endif %}{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
+         <td style="min-width:120px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
+         <td class="small muted">{{ e.created_at|date:"j M Y" }}</td>
+         <td class="actions">{% include "portal/_enrollment_actions.html" %}</td>
+diff --git a/templates/portal/mpesa_list.html b/templates/portal/mpesa_list.html
+new file mode 100644
+index 0000000..d5d0bda
+--- /dev/null
++++ b/templates/portal/mpesa_list.html
+@@ -0,0 +1,84 @@
++{% extends "portal/base_portal.html" %}
++{% load site_tags %}
++{% block page_title %}M-PESA{% endblock %}
++{% block crumbs %}<strong>M-PESA payments</strong>{% endblock %}
++
++{% block portal_content %}
++<div class="page-title">
++  <div><h1>M-PESA payments</h1><p>Paybill payments pushed by Safaricom (Daraja C2B). Matched payments confirm enrolments automatically.</p></div>
++</div>
++
++<div class="kpis">
++  <div class="kpi"><div class="label">Integration</div><div class="value" style="font-size:1.1rem">{% if mpesa_enabled %}<span class="badge ok">Live · {{ mpesa.ENVIRONMENT }}</span>{% else %}<span class="badge muted">Not configured</span>{% endif %}</div><div class="sub">Paybill {{ mpesa.SHORTCODE|default:"—" }}</div></div>
++  <div class="kpi{% if unmatched %} alert-kpi{% endif %}"><div class="label">Needs review</div><div class="value">{{ unmatched }}</div><div class="sub"><a href="?status=unmatched">Unmatched payments →</a></div></div>
++  <div class="kpi"><div class="label">Received via C2B</div><div class="value">{{ applied_total|money }}</div><div class="sub">applied to enrolments</div></div>
++  <div class="kpi"><div class="label">Account number</div><div class="value" style="font-size:1.05rem">Student ID</div><div class="sub">e.g. AFA-2026-0001 (or …-LVL2)</div></div>
++</div>
++
++{% if not mpesa_enabled or callback_error %}
++<div class="callout warn mb-3">
++  <strong>Finish the Daraja setup.</strong> Set <span class="mono">MPESA_CONSUMER_KEY</span>, <span class="mono">MPESA_CONSUMER_SECRET</span>, <span class="mono">MPESA_SHORTCODE</span>, <span class="mono">MPESA_CALLBACK_TOKEN</span> and <span class="mono">MPESA_CALLBACK_BASE_URL</span>, restart, then run <span class="mono">python manage.py mpesa_register_urls</span>.
++  {% if callback_error %}<br><span class="small">{{ callback_error }}</span>{% endif %}
++</div>
++{% endif %}
++{% if callback_urls %}
++<div class="panel mb-3"><div class="panel-body small">
++  <dl class="kv"><dt>Confirmation URL</dt><dd class="mono">{{ callback_urls.0 }}</dd><dt>Validation URL</dt><dd class="mono">{{ callback_urls.1 }}</dd>
++  <dt>Account check</dt><dd>{% if mpesa.VALIDATE_ACCOUNT %}Unknown account numbers are rejected (needs external validation enabled by Safaricom){% else %}All payments accepted; unknown accounts land here for review{% endif %}</dd></dl>
++</div></div>
++{% endif %}
++
++<div class="chip-tabs">
++  <a href="?" class="{% if not status %}active{% endif %}">All</a>
++  {% for v, l in statuses %}<a href="?status={{ v }}" class="{% if status == v %}active{% endif %}">{{ l }}{% if v == "unmatched" and unmatched %}<span class="n">{{ unmatched }}</span>{% endif %}</a>{% endfor %}
++</div>
++<form class="filters" method="get">
++  {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
++  <input type="search" name="q" value="{{ q }}" placeholder="Receipt, account number, payer or student">
++  <button class="btn btn-sm btn-dark" type="submit">Search</button>
++</form>
++
++<div class="panel">
++  <div class="table-wrap">
++    <table class="table">
++      <thead><tr><th>Receipt</th><th>Paid</th><th>Amount</th><th>Account</th><th>Payer</th><th>Status</th><th>Applied to</th><th></th></tr></thead>
++      <tbody>
++      {% for tx in page %}
++      <tr>
++        <td class="mono small">{{ tx.trans_id }}</td>
++        <td class="small muted">{{ tx.trans_time|default:tx.received_at|date:"j M, H:i" }}</td>
++        <td class="mono">{{ tx.amount|money }}</td>
++        <td class="mono small">{{ tx.bill_ref_number|default:"—" }}</td>
++        <td class="who"><strong style="font-weight:500">{{ tx.payer_name|default:"—" }}</strong><span>{{ tx.msisdn|truncatechars:18 }}</span></td>
++        <td><span class="badge {{ tx.status|status_class }}">{{ tx.get_status_display }}</span>{% if tx.note %}<div class="tiny muted mt-1" style="max-width:220px">{{ tx.note }}</div>{% endif %}</td>
++        <td>{% if tx.enrollment %}<a class="who" href="{% url 'portal:student_detail' tx.enrollment.student.student_profile.pk %}"><strong style="font-weight:500">{{ tx.enrollment.student.full_name }}</strong></a><div class="tiny muted">{{ tx.enrollment.service.code }}{% if tx.applied_by %} · by {{ tx.applied_by.get_short_name }}{% else %} · auto{% endif %}</div>{% else %}<span class="muted small">—</span>{% endif %}</td>
++        <td class="actions">
++          {% if tx.status == "unmatched" or tx.status == "received" %}
++          <details class="menu-pop"><summary class="btn btn-xs btn-primary">Resolve {% include "partials/icon.html" with name="chevron-down" %}</summary>
++            <div class="pop">
++              <form method="post" action="{% url 'portal:mpesa_action' tx.pk %}" style="display:grid;gap:6px;padding:4px">{% csrf_token %}
++                <input type="hidden" name="next" value="{{ request.get_full_path }}">
++                <input type="text" name="account" placeholder="Student ID, e.g. AFA-2026-0001" required>
++                <button name="action" value="assign" type="submit" style="background:var(--accent-soft);color:var(--accent-dark);font-weight:600">Apply to this student</button>
++              </form>
++              <hr>
++              <form method="post" action="{% url 'portal:mpesa_action' tx.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
++                <button name="action" value="retry" type="submit">Retry automatic match</button>
++                <button name="action" value="ignore" type="submit" class="danger" data-confirm="Ignore this payment? It won't be applied to any enrolment.">Ignore (refunded / not tuition)</button>
++              </form>
++            </div>
++          </details>
++          {% elif tx.status == "ignored" %}
++          <form method="post" action="{% url 'portal:mpesa_action' tx.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn btn-xs btn-outline" name="action" value="reopen" type="submit">Reopen</button></form>
++          {% endif %}
++        </td>
++      </tr>
++      {% empty %}
++      <tr><td colspan="8"><div class="empty">{% include "partials/icon.html" with name="smartphone" %}<h3>No M-PESA payments yet</h3><p>Payments to your Paybill appear here as soon as Safaricom confirms them.</p></div></td></tr>
++      {% endfor %}
++      </tbody>
++    </table>
++  </div>
++</div>
++{% include "partials/pagination.html" %}
++{% endblock %}
+diff --git a/templates/portal/overview.html b/templates/portal/overview.html
+index 6e6aeea..03322db 100644
+--- a/templates/portal/overview.html
++++ b/templates/portal/overview.html
+@@ -8,11 +8,12 @@
+   <div class="flex"><a class="btn btn-sm btn-outline" href="{% url 'portal:service_create' %}">{% include "partials/icon.html" with name="plus" %} New service</a><a class="btn btn-sm btn-primary" href="{% url 'portal:students' %}?status=pending">Review pending students</a></div>
+ </div>
+ 
++{% if stats.unmatched_mpesa %}<div class="callout warn mb-3"><strong>{{ stats.unmatched_mpesa }} M-PESA payment{{ stats.unmatched_mpesa|pluralize }} need{{ stats.unmatched_mpesa|pluralize:"s," }} review.</strong> The account number didn't match an unpaid enrolment. <a href="{% url 'portal:mpesa' %}?status=unmatched">Resolve now →</a></div>{% endif %}
+ <div class="kpis">
+   <div class="kpi{% if stats.pending_students %} alert-kpi{% endif %}"><div class="label">Pending approvals</div><div class="value">{{ stats.pending_students }}</div><div class="sub"><a href="{% url 'portal:students' %}?status=pending">Review students →</a></div></div>
+   <div class="kpi"><div class="label">Learners</div><div class="value">{{ stats.learners }}</div><div class="sub">{{ stats.organisations }} partner organisation{{ stats.organisations|pluralize }}</div></div>
+   <div class="kpi"><div class="label">Active enrolments</div><div class="value">{{ stats.active_enrollments }}</div><div class="sub">{{ stats.pending_enrollments }} awaiting review</div></div>
+-  <div class="kpi"><div class="label">Revenue confirmed</div><div class="value">{{ stats.revenue|money }}</div><div class="sub">{{ stats.outstanding|money }} outstanding</div></div>
++  <div class="kpi"><div class="label">Revenue received</div><div class="value">{{ stats.revenue|money }}</div><div class="sub">{{ stats.outstanding|money }} outstanding</div></div>
+ </div>
+ 
+ <div class="grid grid-2" style="margin-bottom:24px">
+diff --git a/templates/portal/student_detail.html b/templates/portal/student_detail.html
+index 2323027..22c1c0f 100644
+--- a/templates/portal/student_detail.html
++++ b/templates/portal/student_detail.html
+@@ -24,7 +24,7 @@
+           <tr>
+             <td class="who"><strong>{{ e.service.title|nice_title }}</strong><span>{{ e.service.code }} · {{ e.get_mode_display }} · {{ e.created_at|date:"j M Y" }}</span></td>
+             <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>{% if e.has_certificate %}<div class="tiny mono mt-1">{{ e.certificate.certificate_id }}{% if e.certificate.is_revoked %} (revoked){% endif %}</div>{% endif %}</td>
+-            <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
++            <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{% if e.payment_status == "partial" %}{{ e.amount_paid|money }} of {% endif %}{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
+             <td style="min-width:130px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
+             <td class="actions">{% include "portal/_enrollment_actions.html" %}</td>
+           </tr>

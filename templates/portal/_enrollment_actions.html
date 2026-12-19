@@ -10,9 +10,9 @@
     <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
       <button name="action" value="confirm_payment" type="submit">✓ Confirm payment {{ e.payment_reference }}</button>
       <button name="action" value="reject_payment" type="submit" class="danger">✕ Payment not received</button></form>
-    {% elif e.payment_status == "unpaid" %}
+    {% elif e.payment_status == "unpaid" or e.payment_status == "partial" %}
     <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
-      <button name="action" value="confirm_payment" type="submit">Mark as paid (cash / bank)</button>
+      <button name="action" value="confirm_payment" type="submit">Mark as fully paid (cash / bank){% if e.payment_status == "partial" %} · balance {{ e.balance_due|floatformat:0 }}{% endif %}</button>
       <button name="action" value="waive_payment" type="submit">Waive fee / sponsored</button></form>
     {% endif %}
     {% if e.status == "active" %}

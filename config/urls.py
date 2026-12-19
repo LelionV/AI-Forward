@@ -14,6 +14,7 @@ urlpatterns = [
     path("dashboard/", include("learning.urls")),
     path("organisation/", include("organisations.urls")),
     path("manage/", include("portal.urls")),
+    path("payments/", include("payments.urls")),
     path("", include("core.urls")),
 ]
 

@@ -64,7 +64,8 @@ def status_class(status):
     """Map model status values to badge colour classes."""
     return {
         "approved": "ok", "active": "ok", "completed": "ok", "confirmed": "ok", "won": "ok",
-        "pending": "warn", "submitted": "warn", "new": "warn", "contacted": "info",
+        "pending": "warn", "submitted": "warn", "partial": "warn", "unmatched": "bad",
+        "matched": "ok", "overpaid": "info", "received": "muted", "ignored": "muted", "new": "warn", "contacted": "info",
         "waived": "info", "unpaid": "muted",
         "rejected": "bad", "suspended": "bad", "cancelled": "muted", "closed": "muted",
     }.get(str(status), "muted")

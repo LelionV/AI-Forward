@@ -31,6 +31,12 @@ urlpatterns = [
     path("certificates/", views.certificate_list, name="certificates"),
     path("certificates/<int:pk>/action/", views.certificate_action, name="certificate_action"),
 
+    # M-PESA (Daraja C2B)
+    path("mpesa/", views.mpesa_list, name="mpesa"),
+    path("mpesa/<int:pk>/action/", views.mpesa_action, name="mpesa_action"),
+    path("mpesa/settings/", views.mpesa_settings, name="mpesa_settings"),
+    path("mpesa/settings/action/", views.mpesa_settings_action, name="mpesa_settings_action"),
+
     # Organisations
     path("organisations/", views.organisation_list, name="organisations"),
     path("organisations/<int:pk>/", views.organisation_detail, name="organisation_detail"),

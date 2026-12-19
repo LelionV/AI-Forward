@@ -2,22 +2,28 @@ import csv
 from datetime import timedelta
 
 from django.contrib import messages
+from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncMonth
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from accounts.decorators import staff_required
+from accounts.decorators import staff_required, superuser_required
 from accounts.models import StudentProfile
 from core import notifications
 from core.models import ContactMessage, CorporateInquiry, SiteSettings
 from core.utils import redirect_back
 from learning.models import Certificate, Enrollment
 from organisations.models import Organisation
+from payments import daraja
+from payments import services as mpesa
+from payments.conf import get_config
+from payments.forms import MpesaConfigForm, SimulateForm
+from payments.models import MpesaConfig, MpesaTransaction
 from services.forms import ServiceForm, UnitFormSet
 from services.models import Service
 
@@ -35,10 +41,10 @@ def _paginate(request, queryset, per_page=25):
 def overview(request):
     profiles = StudentProfile.objects.all()
     enrollments = Enrollment.objects.all()
-    paid = enrollments.filter(payment_status=Enrollment.PaymentStatus.CONFIRMED)
     outstanding = enrollments.filter(
         status__in=[Enrollment.Status.PENDING, Enrollment.Status.ACTIVE, Enrollment.Status.COMPLETED],
-        payment_status__in=[Enrollment.PaymentStatus.UNPAID, Enrollment.PaymentStatus.SUBMITTED],
+        payment_status__in=[Enrollment.PaymentStatus.UNPAID, Enrollment.PaymentStatus.SUBMITTED,
+                            Enrollment.PaymentStatus.PARTIAL],
     )
 
     stats = {
@@ -46,8 +52,9 @@ def overview(request):
         "pending_students": profiles.filter(status=StudentProfile.Status.PENDING).count(),
         "active_enrollments": enrollments.filter(status=Enrollment.Status.ACTIVE).count(),
         "pending_enrollments": enrollments.filter(status=Enrollment.Status.PENDING).count(),
-        "revenue": paid.aggregate(t=Sum("amount_due"))["t"] or 0,
-        "outstanding": outstanding.aggregate(t=Sum("amount_due"))["t"] or 0,
+        "revenue": enrollments.aggregate(t=Sum("amount_paid"))["t"] or 0,
+        "outstanding": outstanding.aggregate(t=Sum(F("amount_due") - F("amount_paid")))["t"] or 0,
+        "unmatched_mpesa": MpesaTransaction.objects.filter(status__in=MpesaTransaction.NEEDS_REVIEW).count(),
         "certificates": Certificate.objects.filter(is_revoked=False).count(),
         "services": Service.objects.filter(is_active=True).count(),
         "organisations": Organisation.objects.filter(status=Organisation.Status.APPROVED).count(),
@@ -479,6 +486,173 @@ def inquiry_status(request, pk):
         inquiry.save(update_fields=["status"])
         messages.success(request, f"Inquiry from {inquiry.organisation} marked {inquiry.get_status_display().lower()}.")
     return redirect_back(request, "/manage/inbox/?tab=inquiries")
+
+
+# ---------------------------------------------------------------------------
+# M-PESA transactions (Daraja C2B)
+# ---------------------------------------------------------------------------
+@staff_required
+def mpesa_list(request):
+    qs = MpesaTransaction.objects.select_related(
+        "enrollment__student__student_profile", "enrollment__service", "applied_by"
+    )
+    status = request.GET.get("status", "")
+    q = request.GET.get("q", "").strip()
+    if status:
+        qs = qs.filter(status=status)
+    if q:
+        qs = qs.filter(Q(trans_id__icontains=q) | Q(bill_ref_number__icontains=q) | Q(payer_name__icontains=q)
+                       | Q(enrollment__student__full_name__icontains=q))
+    totals = MpesaTransaction.objects.filter(status__in=MpesaTransaction.APPLIED).aggregate(t=Sum("amount"))
+    cfg = get_config()
+    return render(request, "portal/mpesa_list.html", {
+        "section": "mpesa", "page": _paginate(request, qs), "status": status, "q": q,
+        "statuses": MpesaTransaction.Status.choices, "applied_total": totals["t"] or 0,
+        "unmatched": MpesaTransaction.objects.filter(status__in=MpesaTransaction.NEEDS_REVIEW).count(),
+        "mpesa": cfg, "mpesa_config": MpesaConfig.load(),
+    })
+
+
+@require_POST
+@staff_required
+def mpesa_action(request, pk):
+    tx = get_object_or_404(MpesaTransaction, pk=pk)
+    action = request.POST.get("action")
+    if tx.is_applied:
+        messages.info(request, f"{tx.trans_id} is already applied to an enrolment.")
+    elif action == "assign":
+        account = request.POST.get("account", "").strip()
+        with transaction.atomic():
+            enrollment = mpesa.find_enrollment(account, tx.amount)
+            if enrollment is None:
+                messages.error(request, f"No unpaid enrolment found for '{account}'. Use a Student ID such as AFA-2026-0001.")
+            else:
+                mpesa.apply_transaction(tx, enrollment, by=request.user, request=request)
+                messages.success(request, f"{tx.trans_id} applied to {enrollment.student.full_name} · {enrollment.service.code}.")
+    elif action == "retry":
+        mpesa.process_confirmation(tx, request)
+        tx.refresh_from_db()
+        if tx.is_applied:
+            messages.success(request, f"{tx.trans_id} matched and applied.")
+        else:
+            messages.warning(request, f"Still no match for account '{tx.bill_ref_number}'.")
+    elif action == "ignore":
+        tx.status = MpesaTransaction.Status.IGNORED
+        tx.note = request.POST.get("note", "").strip() or f"Ignored by {request.user.get_short_name()}"
+        tx.save(update_fields=["status", "note"])
+        messages.success(request, f"{tx.trans_id} marked as ignored.")
+    elif action == "reopen":
+        tx.status = MpesaTransaction.Status.UNMATCHED
+        tx.save(update_fields=["status"])
+        messages.success(request, f"{tx.trans_id} reopened for review.")
+    else:
+        messages.error(request, "Unknown action.")
+    return redirect_back(request, "portal:mpesa")
+
+
+def _site_root(request):
+    return f"{request.scheme}://{request.get_host()}"
+
+
+def _masked(url, token):
+    return url.replace(token, token[:4] + "…" + token[-4:]) if token and len(token) > 8 else url
+
+
+@superuser_required
+def mpesa_settings(request):
+    config = MpesaConfig.load()
+    config = MpesaConfig.objects.get(pk=config.pk)  # fresh row, not the cached copy
+    form = MpesaConfigForm(request.POST or None, instance=config, request=request)
+    if request.method == "POST" and form.is_valid():
+        obj = form.save(commit=False)
+        obj.updated_by = request.user
+        obj.save()
+        cache.delete(daraja.token_cache_key())  # credentials may have changed
+        messages.success(request, "M-PESA settings saved.")
+        return redirect("portal:mpesa_settings")
+
+    cfg = get_config()
+    base = cfg["CALLBACK_BASE_URL"] or _site_root(request)
+    try:
+        confirmation_url, validation_url = daraja.callback_urls(base)
+        url_problem = ""
+        try:
+            daraja.check_callback_url(confirmation_url)
+        except daraja.DarajaError as exc:
+            url_problem = str(exc).split("\n")[0]
+    except daraja.DarajaError as exc:
+        confirmation_url = validation_url = ""
+        url_problem = str(exc)
+    token = cfg["CALLBACK_TOKEN"]
+    registered_ok = (
+        config.registered_at and config.registered_confirmation_url == confirmation_url
+        and config.registered_validation_url == validation_url
+    )
+    return render(request, "portal/mpesa_settings.html", {
+        "section": "mpesa", "form": form, "config": config, "cfg": cfg,
+        "confirmation_url": _masked(confirmation_url, token), "validation_url": _masked(validation_url, token),
+        "url_problem": url_problem, "using_request_host": not cfg["CALLBACK_BASE_URL"],
+        "registered_ok": registered_ok, "token_locked": "CALLBACK_TOKEN" in cfg["LOCKED"],
+        "simulate_form": SimulateForm(), "missing_labels": [k.replace("_", " ").lower() for k in cfg["MISSING"]],
+    })
+
+
+@require_POST
+@superuser_required
+def mpesa_settings_action(request):
+    action = request.POST.get("action")
+    config = MpesaConfig.objects.get(pk=MpesaConfig.load().pk)
+    cfg = get_config()
+
+    if action == "test":
+        try:
+            daraja.get_access_token(force_refresh=True)
+        except daraja.DarajaError as exc:
+            config.record_check(False, exc)
+            messages.error(request, f"Connection failed: {exc}")
+        else:
+            config.record_check(True, f"Connected to the Daraja {cfg['ENVIRONMENT']} API.")
+            messages.success(request, f"Connected to Daraja ({cfg['ENVIRONMENT']}). Your credentials work.")
+
+    elif action == "register":
+        try:
+            confirmation_url, validation_url = daraja.callback_urls(cfg["CALLBACK_BASE_URL"] or _site_root(request))
+            result = daraja.register_c2b_urls(confirmation_url, validation_url)
+        except daraja.DarajaError as exc:
+            messages.error(request, f"Registration failed: {exc}")
+        else:
+            config.record_registration(confirmation_url, validation_url, result)
+            messages.success(request, f"URLs registered with Safaricom for Paybill {cfg['SHORTCODE']}: "
+                                      f"{result.get('ResponseDescription', result)}")
+
+    elif action == "simulate":
+        form = SimulateForm(request.POST)
+        if not form.is_valid():
+            messages.error(request, "Enter an account number, amount and test phone number.")
+        else:
+            try:
+                result = daraja.simulate_c2b(form.cleaned_data["amount"], form.cleaned_data["phone"],
+                                             form.cleaned_data["account"])
+            except daraja.DarajaError as exc:
+                messages.error(request, f"Simulation failed: {exc}")
+            else:
+                messages.success(request, "Sandbox payment sent. It appears under M-PESA payments within a few "
+                                          f"seconds if your URLs are registered. ({result.get('ResponseDescription', result)})")
+
+    elif action == "regenerate_token":
+        if "CALLBACK_TOKEN" in cfg["LOCKED"]:
+            messages.error(request, "The callback token is set on the server (MPESA_CALLBACK_TOKEN).")
+        else:
+            from payments.models import new_callback_token
+
+            config.callback_token = new_callback_token()
+            config.updated_by = request.user
+            config.save(update_fields=["callback_token", "updated_by", "updated_at"])
+            messages.warning(request, "New callback token created. The old URLs stop working now: click "
+                                      "“Register URLs with Safaricom” to send the new ones.")
+    else:
+        messages.error(request, "Unknown action.")
+    return redirect("portal:mpesa_settings")
 
 
 # ---------------------------------------------------------------------------

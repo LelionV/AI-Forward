@@ -19,6 +19,7 @@
     <a class="nav{% if section == 'categories' %} active{% endif %}" href="{% url 'portal:categories_list' %}">{% include "partials/icon.html" with name="tag" %} Categories</a>
     <a class="nav{% if section == 'enrollments' %} active{% endif %}" href="{% url 'portal:enrollments' %}">{% include "partials/icon.html" with name="clipboard" %} Enrolments{% if nav_counts.enrollments or nav_counts.payments %}<span class="count">{{ nav_counts.enrollments|add:nav_counts.payments }}</span>{% endif %}</a>
     <a class="nav{% if section == 'certificates' %} active{% endif %}" href="{% url 'portal:certificates' %}">{% include "partials/icon.html" with name="award" %} Certificates</a>
+    <a class="nav{% if section == 'mpesa' %} active{% endif %}" href="{% url 'portal:mpesa' %}">{% include "partials/icon.html" with name="smartphone" %} M-PESA{% if nav_counts.mpesa %}<span class="count">{{ nav_counts.mpesa }}</span>{% endif %}</a>
 
     <div class="group">Website</div>
     <a class="nav{% if section == 'inbox' %} active{% endif %}" href="{% url 'portal:inbox' %}">{% include "partials/icon.html" with name="inbox" %} Inbox{% if nav_counts.inbox %}<span class="count">{{ nav_counts.inbox }}</span>{% endif %}</a>

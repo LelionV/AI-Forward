@@ -20,6 +20,20 @@ def staff_required(view_func):
     return wrapper
 
 
+def superuser_required(view_func):
+    """Platform owners only: used for settings that hold payment credentials."""
+
+    @login_required
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_superuser:
+            messages.error(request, "Only a superuser can change payment settings.")
+            return redirect("portal:overview" if request.user.is_staff else "accounts:after_login")
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
 def approved_learner_required(view_func):
     """Learners whose StudentProfile has been approved by an administrator."""
 

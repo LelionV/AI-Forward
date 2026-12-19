@@ -94,6 +94,7 @@ services/        ServiceCategory, Service, Unit (the services offered) + public 
 learning/        Enrollment, UnitProgress, Certificate + learner dashboard
 organisations/   Organisation, EmployeeProfile + Employee Training Portal
 portal/          the staff management portal (views, generic CRUD helper)
+payments/        Daraja client, C2B callbacks, MpesaTransaction, auto-matching, commands
 templates/       all HTML templates
 static/          site.css, portal.css, site.js
 ```
@@ -101,7 +102,7 @@ static/          site.css, portal.css, site.js
 ## Tests
 
 ```bash
-python manage.py test core
+python manage.py test core payments
 ```
 
 27 tests cover registration, Student ID generation, approval (single and bulk), suspension, enrolment, payments, unit progress, certificate issuing/verification/revocation, service and unit management, organisations and employee invites, spam protection, safe redirects, and a render check of every page for every type of user.
@@ -114,7 +115,33 @@ Settings come from environment variables (see `.env.example`). With none set, th
 
 **Emails** go out on registration, approval/rejection, enrolment changes, payment confirmation, certificate issue, organisation approval, employee invites and password resets. Set `EMAIL_HOST` etc. to send real mail.
 
-**M-PESA**: students pay to your Paybill/Till (set it in Site settings) and submit the transaction code; admins confirm it in the portal. To automate this later, add a Safaricom Daraja STK Push call where `learning.views.submit_payment` is, and a callback view that calls `enrollment.confirm_payment()`.
+**M-PESA (Daraja C2B)**: payments to your Paybill are confirmed automatically. See the next section.
+
+## M-PESA Daraja C2B (automatic payment confirmation)
+
+When a student pays your Paybill with their **Student ID as the account number**, Safaricom pushes the payment to this site's confirmation URL. The platform records it, finds the student's unpaid enrolment, marks it paid and emails the student, with no admin step.
+
+- Account numbers are forgiving: `AFA-2026-0001`, `afa20260001` and `AFA 2026 0001` all match.
+- A student with several unpaid programmes can target one: `AFA-2026-0001-LVL2`.
+- Part payments add up; the enrolment shows *Part paid* with the balance until the fee is covered. Overpayments are flagged for a refund.
+- Payments whose account number matches nobody land in **Management portal → M-PESA** as *Needs review*, where you assign them to a student in one click. If a student types their M-PESA receipt code on their programme page, a waiting payment is applied automatically.
+- Duplicate callbacks for the same receipt are ignored, and the callback always gets a success response so Safaricom stops retrying.
+
+### Setup (all in the web interface)
+Sign in as a **superuser** and open **Management portal → M-PESA → M-PESA settings**. The page has a setup checklist:
+
+1. **Save Daraja credentials**: environment (sandbox/production), consumer key and secret from your app on the Daraja developer portal, and your Paybill number. The secret is write-only: it's never shown again, and leaving the box blank keeps the saved one.
+2. **Test connection**: checks the credentials with Safaricom.
+3. **Register URLs with Safaricom**: the page shows the exact callback URLs and checks them against Daraja's rules first. Enter your public HTTPS address under *Public site address* (or leave it blank to use the address you're browsing on).
+4. **Switch automatic confirmation on** and save.
+
+In the sandbox, use **Simulate a payment** on the same page to send a test payment. Other options there: reject unknown account numbers, an IP allow-list, proxy setting, request timeout, and **Regenerate callback token** if the URLs ever leak (then register again).
+
+The callback token is generated automatically. When automatic confirmation is off, payments Safaricom sends are still recorded as *Received* for you to apply by hand, so nothing is lost.
+
+**Environment variables (optional).** Any `MPESA_*` variable from `.env.example` overrides the saved value and locks that field on the settings page, for example to keep the consumer secret out of the database. The command-line tools still work too: `python manage.py mpesa_register_urls` and `python manage.py mpesa_simulate`.
+
+Notes: Daraja refuses callback URLs that contain words like *mpesa*, *safaricom*, *exec*, *cmd*, *sql* or *query*, so the endpoints live at `/payments/c2b/<token>/confirmation/` and `/payments/c2b/<token>/validation/`. Daraja callbacks are not signed: keep the token secret, and optionally restrict callers with `MPESA_ALLOWED_IPS`. In production, register URLs once per shortcode; to change them, delete them under URL Management on the Daraja portal and register again. The validation URL is only called if Safaricom has enabled external validation on your shortcode.
 
 ## Deploying
 

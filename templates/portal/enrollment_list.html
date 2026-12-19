@@ -36,7 +36,7 @@
         <td class="who"><a href="{% url 'portal:student_detail' e.student.student_profile.pk %}"><strong>{{ e.student.full_name }}</strong></a><span class="mono">{{ e.student.student_profile.student_id }}</span>{% if e.organisation %}<span> · {{ e.organisation.name }}</span>{% endif %}</td>
         <td><span class="tag">{{ e.service.code }}</span> <span class="small">{{ e.get_mode_display }}</span></td>
         <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>{% if e.has_certificate %}<div class="tiny mono mt-1">{{ e.certificate.certificate_id }}</div>{% endif %}</td>
-        <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
+        <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{% if e.payment_status == "partial" %}{{ e.amount_paid|money }} of {% endif %}{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
         <td style="min-width:120px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
         <td class="small muted">{{ e.created_at|date:"j M Y" }}</td>
         <td class="actions">{% include "portal/_enrollment_actions.html" %}</td>
