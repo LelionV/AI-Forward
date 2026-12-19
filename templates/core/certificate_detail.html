@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Certificate {{ certificate.certificate_id }} · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<div class="cert-page">
+  <div class="container">
+    <div class="flex between no-print mb-3">
+      <a class="btn btn-sm btn-outline" href="{% url 'core:verify' %}?q={{ certificate.certificate_id }}">{% include "partials/icon.html" with name="shield-check" %} Verification record</a>
+      <button class="btn btn-sm btn-dark" type="button" onclick="window.print()">{% include "partials/icon.html" with name="printer" %} Print / Save as PDF</button>
+    </div>
+
+    <article class="certificate{% if certificate.is_revoked %} revoked{% endif %}">
+      {% if certificate.is_revoked %}<div class="revoked-stamp">REVOKED</div>{% endif %}
+      <div class="cert-brand">{% include "partials/brand_mark.html" %}{{ site.site_name|upper }}</div>
+      <div class="cert-title">Certificate</div>
+      <div class="cert-sub">of Completion</div>
+      <p class="cert-presented">This is to certify that</p>
+      <div><span class="cert-name">{{ certificate.student.full_name }}</span></div>
+      <p class="cert-text">has successfully completed all required units, practical exercises and assessments of
+        <span class="cert-programme">{{ certificate.service.title }}</span>
+        {% if total_hours %}comprising {{ total_hours }} hours of structured learning{% endif %}{% if certificate.grade %}, awarded with <strong>{{ certificate.grade }}</strong>{% endif %}.</p>
+      <div class="cert-foot">
+        <div class="sig"><strong>{{ site.founder_name|default:"Programme Director" }}</strong>Founder</div>
+        <div class="seal">{{ site.tagline }}</div>
+        <div class="sig"><strong>{{ certificate.issued_at|date:"j F Y" }}</strong>Date of issue</div>
+      </div>
+      <div class="cert-ids">Certificate ID {{ certificate.certificate_id }} · Student ID {{ certificate.student.student_profile.student_id }} · Verify at {{ site.website }}/certificates</div>
+    </article>
+  </div>
+</div>
+{% endblock %}

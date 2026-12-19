@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Verify a Certificate · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <span class="eyebrow flex" style="gap:8px">{% include "partials/icon.html" with name="shield-check" %} Certificate Registry &amp; Verification Facility</span>
+    <h1>Verify an {{ site.site_name }} Certificate</h1>
+    <p class="lead">{{ site.site_name }} issues internal certificates strictly after a learner completes approved unit requirements and assessments. Enter a Certificate ID (e.g., AFA-CERT-2026-10001) or Student ID (e.g., AFA-2026-0001) below to verify authenticity.</p>
+    <form method="get" class="verify-box" role="search">
+      <div class="input-wrap">{% include "partials/icon.html" with name="search" %}<input type="search" name="q" value="{{ query }}" placeholder="Enter Certificate ID or Student ID..." aria-label="Certificate ID or Student ID" required></div>
+      <button class="btn btn-dark" type="submit">Verify Credential</button>
+    </form>
+  </div>
+</section>
+
+{% if searched %}
+<section class="section-sm bg-soft">
+  <div class="container container-narrow stack">
+    {% for cert in certificates %}
+      {% if cert.is_revoked %}
+      <div class="verify-result invalid">
+        <div class="v-icon">{% include "partials/icon.html" with name="x" sw="2.5" %}</div>
+        <div><h3 class="mb-1">Certificate {{ cert.certificate_id }} has been revoked</h3>
+          <p class="mb-0 small">This credential is no longer valid{% if cert.revoked_reason %}: {{ cert.revoked_reason }}{% endif %}.</p></div>
+      </div>
+      {% else %}
+      <div class="verify-result valid">
+        <div class="v-icon">{% include "partials/icon.html" with name="check" sw="2.5" %}</div>
+        <div class="grow">
+          <h3 class="mb-1">Valid certificate</h3>
+          <p class="mb-0 small">This credential was issued by {{ site.site_name }} and is in good standing.</p>
+          <dl>
+            <dt>Holder</dt><dd>{{ cert.student.full_name }}</dd>
+            <dt>Student ID</dt><dd class="mono">{{ cert.student.student_profile.student_id }}</dd>
+            <dt>Programme</dt><dd>{{ cert.service.title }}</dd>
+            <dt>Certificate ID</dt><dd class="mono">{{ cert.certificate_id }}</dd>
+            <dt>Issued</dt><dd>{{ cert.issued_at|date:"j F Y" }}</dd>
+            {% if cert.grade %}<dt>Grade</dt><dd>{{ cert.grade }}</dd>{% endif %}
+          </dl>
+          <a class="btn btn-sm btn-outline mt-2" href="{{ cert.get_absolute_url }}">View certificate {% include "partials/icon.html" with name="external" %}</a>
+        </div>
+      </div>
+      {% endif %}
+    {% empty %}
+      {% if student %}
+      <div class="verify-result invalid" style="background:var(--warn-soft);border-color:#fde68a">
+        <div class="v-icon" style="background:var(--warn)">{% include "partials/icon.html" with name="hourglass" sw="2" %}</div>
+        <div><h3 class="mb-1">Student found, no certificate issued yet</h3>
+          <p class="mb-0 small">{{ student.student_id }} is a registered learner ({{ student.get_status_display|lower }}) but has not yet been awarded a certificate.</p></div>
+      </div>
+      {% else %}
+      <div class="verify-result invalid">
+        <div class="v-icon">{% include "partials/icon.html" with name="x" sw="2.5" %}</div>
+        <div><h3 class="mb-1">No record found for “{{ query }}”</h3>
+          <p class="mb-0 small">Check the ID for typos. Certificate IDs look like AFA-CERT-2026-10001 and Student IDs like AFA-2026-0001. If you believe this is an error, contact {{ site.contact_email }}.</p></div>
+      </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="section">
+  <div class="container">
+    <div class="grid grid-3">
+      <div class="step-card"><div class="feature-icon">{% include "partials/icon.html" with name="book-open" %}</div><h3>1. Complete Units</h3><p>Registered students must be approved and complete all units for their selected level.</p></div>
+      <div class="step-card"><div class="feature-icon">{% include "partials/icon.html" with name="clipboard" %}</div><h3>2. Admin Verification</h3><p>Instructors review capstone assignments and issue unique serialised Certificate IDs.</p></div>
+      <div class="step-card"><div class="feature-icon">{% include "partials/icon.html" with name="building" %}</div><h3>3. Employer Lookup</h3><p>Any employer can verify completion dates and programme credentials online at any time.</p></div>
+    </div>
+    <p class="center muted mt-4 mb-0">Already enrolled? <a href="{% url 'learning:dashboard' %}">Sign in to your Student Dashboard</a> to view your certificate eligibility.</p>
+  </div>
+</section>
+{% endblock %}

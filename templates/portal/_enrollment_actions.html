@@ -1,0 +1,39 @@
+{# Action menu for one Enrollment (e). Shows only the actions that make sense for its state. #}
+<details class="menu-pop">
+  <summary class="btn btn-xs btn-outline">Manage {% include "partials/icon.html" with name="chevron-down" %}</summary>
+  <div class="pop">
+    {% if e.status == "pending" or e.status == "rejected" or e.status == "cancelled" %}
+    <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button name="action" value="approve" type="submit">✓ Approve &amp; activate</button></form>
+    {% endif %}
+    {% if e.payment_status == "submitted" %}
+    <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button name="action" value="confirm_payment" type="submit">✓ Confirm payment {{ e.payment_reference }}</button>
+      <button name="action" value="reject_payment" type="submit" class="danger">✕ Payment not received</button></form>
+    {% elif e.payment_status == "unpaid" %}
+    <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button name="action" value="confirm_payment" type="submit">Mark as paid (cash / bank)</button>
+      <button name="action" value="waive_payment" type="submit">Waive fee / sponsored</button></form>
+    {% endif %}
+    {% if e.status == "active" %}
+    <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button name="action" value="mark_completed" type="submit">Mark as completed</button></form>
+    {% endif %}
+    {% if not e.has_certificate and e.is_paid and e.status != "rejected" and e.status != "cancelled" and e.status != "pending" %}
+    <hr>
+    <form method="post" action="{% url 'portal:enrollment_action' e.pk %}" style="display:grid;gap:6px;padding:4px">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <input type="text" name="grade" placeholder="Grade (optional), e.g. Distinction">
+      <button name="action" value="issue_certificate" type="submit" style="background:var(--accent-soft);color:var(--accent-dark);font-weight:600">{% include "partials/icon.html" with name="award" %} Issue certificate{% if e.progress_percent < 100 %} ({{ e.progress_percent }}% done){% endif %}</button></form>
+    {% endif %}
+    {% if e.has_certificate %}<a href="{{ e.certificate.get_absolute_url }}" target="_blank">View certificate {{ e.certificate.certificate_id }} ↗</a>{% endif %}
+    {% if e.status == "pending" or e.status == "active" %}
+    <hr>
+    <form method="post" action="{% url 'portal:enrollment_action' e.pk %}" style="display:grid;gap:6px;padding:4px">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <input type="text" name="note" placeholder="Reason (shown to learner)">
+      <div class="flex" style="gap:6px">
+        {% if e.status == "pending" %}<button name="action" value="reject" type="submit" class="danger" style="flex:1">Reject</button>{% endif %}
+        <button name="action" value="cancel" type="submit" class="danger" style="flex:1" data-confirm="Cancel this enrolment?">Cancel</button>
+      </div></form>
+    {% endif %}
+  </div>
+</details>

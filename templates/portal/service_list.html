@@ -1,0 +1,52 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Services{% endblock %}
+{% block crumbs %}<strong>Services</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>Services</h1><p>Add, edit and retire the programmes and packages you offer. Changes appear on the public site immediately.</p></div>
+  <div class="flex"><a class="btn btn-sm btn-outline" href="{% url 'portal:categories_list' %}">{% include "partials/icon.html" with name="tag" %} Categories</a><a class="btn btn-sm btn-primary" href="{% url 'portal:service_create' %}">{% include "partials/icon.html" with name="plus" %} Add service</a></div>
+</div>
+
+<div class="chip-tabs">
+  <a href="?" class="{% if not status %}active{% endif %}">All</a>
+  <a href="?status=active" class="{% if status == 'active' %}active{% endif %}">Active</a>
+  <a href="?status=inactive" class="{% if status == 'inactive' %}active{% endif %}">Inactive</a>
+</div>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Service</th><th>Category</th><th>Fee</th><th>Duration</th><th>Units</th><th>Learners</th><th>Visible</th><th>Enrolment</th><th></th></tr></thead>
+      <tbody>
+      {% for s in services %}
+      <tr{% if not s.is_active %} style="opacity:.6"{% endif %}>
+        <td class="who"><a href="{% url 'portal:service_edit' s.pk %}"><strong>{{ s.title|nice_title }}</strong></a><span><span class="mono">{{ s.code }}</span>{% if s.is_featured %} · ★ Featured{% endif %}</span></td>
+        <td class="small">{{ s.category.name }}</td>
+        <td class="mono small">{{ s.fee|money }}</td>
+        <td class="small">{{ s.duration_display }}</td>
+        <td class="mono">{{ s.unit_total }}</td>
+        <td class="mono">{{ s.enrol_total }}{% if s.capacity %}<span class="muted">/{{ s.capacity }}</span>{% endif %}</td>
+        <td>
+          <form method="post" action="{% url 'portal:service_toggle' s.pk %}">{% csrf_token %}<input type="hidden" name="field" value="is_active"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="badge {% if s.is_active %}ok{% else %}muted{% endif %}" style="border:0;cursor:pointer" type="submit" title="Click to toggle">{% if s.is_active %}Active{% else %}Hidden{% endif %}</button></form>
+        </td>
+        <td>
+          <form method="post" action="{% url 'portal:service_toggle' s.pk %}">{% csrf_token %}<input type="hidden" name="field" value="accepts_enrolment"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="badge {% if s.accepts_enrolment %}info{% else %}muted{% endif %}" style="border:0;cursor:pointer" type="submit" title="Click to toggle">{% if s.accepts_enrolment %}Open{% else %}Closed{% endif %}</button></form>
+        </td>
+        <td class="actions">
+          <a class="btn btn-xs btn-outline" href="{{ s.get_absolute_url }}" target="_blank" title="View on site">{% include "partials/icon.html" with name="eye" %}</a>
+          <a class="btn btn-xs btn-outline" href="{% url 'portal:service_edit' s.pk %}">{% include "partials/icon.html" with name="edit" %} Edit</a>
+          <a class="btn btn-xs btn-danger" href="{% url 'portal:service_delete' s.pk %}" title="Delete">{% include "partials/icon.html" with name="trash" %}</a>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="9"><div class="empty">{% include "partials/icon.html" with name="layers" %}<h3>No services yet</h3><p><a href="{% url 'portal:service_create' %}">Add your first service</a> to start taking enrolments.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% load static site_tags %}
+{% block title %}{% block page_title %}Management{% endblock %} · {{ site.site_name }} Admin{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/portal.css' %}"><meta name="robots" content="noindex">{% endblock %}
+{% block body_class %}portal{% endblock %}
+
+{% block shell %}
+<div class="portal-shell">
+  <aside class="sidebar" id="portal-sidebar">
+    <a class="brand" href="{% url 'portal:overview' %}">{% include "partials/brand_mark.html" %}Admin Portal</a>
+    <a class="nav{% if section == 'overview' %} active{% endif %}" href="{% url 'portal:overview' %}">{% include "partials/icon.html" with name="grid" %} Overview</a>
+
+    <div class="group">People</div>
+    <a class="nav{% if section == 'students' %} active{% endif %}" href="{% url 'portal:students' %}">{% include "partials/icon.html" with name="user-check" %} Students{% if nav_counts.students %}<span class="count">{{ nav_counts.students }}</span>{% endif %}</a>
+    <a class="nav{% if section == 'organisations' %} active{% endif %}" href="{% url 'portal:organisations' %}">{% include "partials/icon.html" with name="building" %} Organisations{% if nav_counts.organisations %}<span class="count">{{ nav_counts.organisations }}</span>{% endif %}</a>
+
+    <div class="group">Learning</div>
+    <a class="nav{% if section == 'services' %} active{% endif %}" href="{% url 'portal:services' %}">{% include "partials/icon.html" with name="layers" %} Services</a>
+    <a class="nav{% if section == 'categories' %} active{% endif %}" href="{% url 'portal:categories_list' %}">{% include "partials/icon.html" with name="tag" %} Categories</a>
+    <a class="nav{% if section == 'enrollments' %} active{% endif %}" href="{% url 'portal:enrollments' %}">{% include "partials/icon.html" with name="clipboard" %} Enrolments{% if nav_counts.enrollments or nav_counts.payments %}<span class="count">{{ nav_counts.enrollments|add:nav_counts.payments }}</span>{% endif %}</a>
+    <a class="nav{% if section == 'certificates' %} active{% endif %}" href="{% url 'portal:certificates' %}">{% include "partials/icon.html" with name="award" %} Certificates</a>
+
+    <div class="group">Website</div>
+    <a class="nav{% if section == 'inbox' %} active{% endif %}" href="{% url 'portal:inbox' %}">{% include "partials/icon.html" with name="inbox" %} Inbox{% if nav_counts.inbox %}<span class="count">{{ nav_counts.inbox }}</span>{% endif %}</a>
+    <a class="nav{% if section == 'announcements' %} active{% endif %}" href="{% url 'portal:announcements_list' %}">{% include "partials/icon.html" with name="megaphone" %} Announcements</a>
+    <a class="nav{% if section == 'faqs' %} active{% endif %}" href="{% url 'portal:faqs_list' %}">{% include "partials/icon.html" with name="help" %} FAQs</a>
+    <a class="nav{% if section == 'settings' %} active{% endif %}" href="{% url 'portal:settings' %}">{% include "partials/icon.html" with name="settings" %} Site settings</a>
+
+    <div class="side-foot">
+      <a href="{% url 'core:home' %}" target="_blank">View public site ↗</a>
+      {% if user.is_superuser %}<a href="{% url 'admin:index' %}">Database admin</a>{% endif %}
+      <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button class="link-btn" style="color:#94a3b8;padding:6px 12px;font-size:.8rem" type="submit">Sign out ({{ user.email }})</button></form>
+    </div>
+  </aside>
+
+  <div class="portal-main">
+    <header class="topbar">
+      <div class="flex">
+        <button class="nav-toggle portal-toggle" type="button" data-toggle="#portal-sidebar" aria-label="Open menu">{% include "partials/icon.html" with name="menu" %}</button>
+        <div class="crumbs">{% block crumbs %}<strong>Overview</strong>{% endblock %}</div>
+      </div>
+      <form class="search" method="get" action="{% url 'portal:students' %}" role="search">
+        {% include "partials/icon.html" with name="search" %}
+        <input type="search" name="q" placeholder="Find a student by name, email or ID…" aria-label="Search students">
+      </form>
+    </header>
+    <div class="portal-content">
+      {% include "partials/messages.html" with portal=True %}
+      {% block portal_content %}{% endblock %}
+    </div>
+  </div>
+</div>
+{% endblock %}

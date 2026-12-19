@@ -1,0 +1,34 @@
+{# Decorative illustration used wherever no photo has been uploaded yet. #}
+<div class="visual-art" aria-hidden="true">
+  <svg viewBox="0 0 460 480" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <pattern id="grid{{ seed|default:'a' }}" width="32" height="32" patternUnits="userSpaceOnUse">
+        <path d="M32 0H0V32" fill="none" stroke="#fff" stroke-opacity=".05"/>
+      </pattern>
+      <radialGradient id="glow{{ seed|default:'a' }}" cx="50%" cy="50%" r="50%">
+        <stop offset="0" stop-color="#67e8f9" stop-opacity=".9"/>
+        <stop offset="1" stop-color="#67e8f9" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="460" height="480" fill="url(#grid{{ seed|default:'a' }})"/>
+    <circle cx="300" cy="190" r="150" fill="none" stroke="#67e8f9" stroke-opacity=".10"/>
+    <circle cx="300" cy="190" r="104" fill="none" stroke="#67e8f9" stroke-opacity=".14"/>
+    <circle cx="300" cy="190" r="58" fill="none" stroke="#67e8f9" stroke-opacity=".2"/>
+    <g stroke="#67e8f9" stroke-opacity=".28" stroke-width="1.2" fill="none">
+      <path d="M90 110 200 80M90 110 200 160M90 110 200 240M90 190 200 80M90 190 200 160M90 190 200 240M90 190 200 320M90 270 200 160M90 270 200 240M90 270 200 320M90 350 200 240M90 350 200 320"/>
+      <path d="M200 80 310 120M200 80 310 200M200 160 310 120M200 160 310 200M200 160 310 280M200 240 310 120M200 240 310 200M200 240 310 280M200 320 310 200M200 320 310 280"/>
+      <path d="M310 120 400 200M310 200 400 200M310 280 400 200"/>
+    </g>
+    <g stroke="#fff" stroke-opacity=".6" stroke-width="1.6" fill="none">
+      <path d="M90 190 200 160 310 200 400 200"/>
+    </g>
+    <circle cx="400" cy="200" r="34" fill="url(#glow{{ seed|default:'a' }})" opacity=".55"/>
+    <g fill="#0b1d3a" stroke="#67e8f9" stroke-width="2">
+      <circle cx="90" cy="110" r="7"/><circle cx="90" cy="190" r="7"/><circle cx="90" cy="270" r="7"/><circle cx="90" cy="350" r="7"/>
+      <circle cx="200" cy="80" r="7"/><circle cx="200" cy="160" r="7"/><circle cx="200" cy="240" r="7"/><circle cx="200" cy="320" r="7"/>
+      <circle cx="310" cy="120" r="7"/><circle cx="310" cy="200" r="7"/><circle cx="310" cy="280" r="7"/>
+    </g>
+    <circle cx="400" cy="200" r="11" fill="#67e8f9"/>
+    <g fill="#fff"><circle cx="90" cy="190" r="3"/><circle cx="200" cy="160" r="3"/><circle cx="310" cy="200" r="3"/></g>
+  </svg>
+</div>

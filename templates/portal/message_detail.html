@@ -1,0 +1,20 @@
+{% extends "portal/base_portal.html" %}
+{% block page_title %}{{ message.subject }}{% endblock %}
+{% block crumbs %}<a href="{% url 'portal:inbox' %}">Inbox</a> / <strong>Message</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="panel" style="max-width:780px">
+  <div class="panel-head">
+    <div><h3>{{ message.subject }}</h3><span class="tiny muted">{{ message.created_at|date:"l j F Y, H:i" }}</span></div>
+    <div class="flex">
+      <a class="btn btn-xs btn-primary" href="mailto:{{ message.email }}?subject=Re: {{ message.subject|urlencode }}">Reply by email</a>
+      <form method="post" action="{% url 'portal:message_action' message.pk %}">{% csrf_token %}<button class="btn btn-xs btn-outline" name="action" value="toggle" type="submit">Mark unread</button></form>
+      <form method="post" action="{% url 'portal:message_action' message.pk %}">{% csrf_token %}<button class="btn btn-xs btn-danger" name="action" value="delete" type="submit" data-confirm="Delete this message?">Delete</button></form>
+    </div>
+  </div>
+  <div class="panel-body">
+    <dl class="kv mb-3"><dt>From</dt><dd>{{ message.name }} &lt;{{ message.email }}&gt;</dd>{% if message.phone %}<dt>Phone</dt><dd>{{ message.phone }}</dd>{% endif %}</dl>
+    <div class="prose">{{ message.message|linebreaks }}</div>
+  </div>
+</div>
+{% endblock %}

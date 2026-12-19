@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}{{ organisation.name }} · Employee Portal{% endblock %}
+
+{% block content %}
+<section class="dash-head">
+  <div class="container flex between">
+    <div>
+      <div class="idline">{{ organisation.get_industry_display }} · {{ organisation.country }}</div>
+      <h1>{{ organisation.name }}</h1>
+      <p class="mb-0">Coordinator: {{ user.full_name }} · {{ user.email }}</p>
+    </div>
+    <div class="flex">
+      <span class="badge {{ organisation.status|status_class }}" style="font-size:.85rem;padding:6px 14px">{{ organisation.get_status_display }}</span>
+      {% if organisation.is_approved %}<a class="btn btn-outline-light btn-sm" href="{% url 'organisations:export' %}">{% include "partials/icon.html" with name="download" %} Export report</a>{% endif %}
+    </div>
+  </div>
+</section>
+
+<div class="container dash-body">
+  {% if not organisation.is_approved %}
+  <div class="card card-lg status-hero">
+    {% if organisation.status == "pending" %}
+      <div class="status-icon warn">{% include "partials/icon.html" with name="hourglass" %}</div>
+      <h2>Your organisation is being reviewed</h2>
+      <p class="muted mb-0">We'll email {{ user.email }} once {{ organisation.name }} is approved. You can then add employees and enrol them in programmes.</p>
+    {% else %}
+      <div class="status-icon bad">{% include "partials/icon.html" with name="x" %}</div>
+      <h2>Registration not approved</h2>
+      <p class="muted mb-0">{{ organisation.review_note|default:"Please contact us for more information." }}</p>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="stat-tiles">
+    <div class="stat-tile"><div class="label">Active employees</div><div class="value">{{ stats.employees }}</div></div>
+    <div class="stat-tile"><div class="label">Enrolments</div><div class="value">{{ stats.enrolments }}</div></div>
+    <div class="stat-tile"><div class="label">Completed</div><div class="value">{{ stats.completed }}</div></div>
+    <div class="stat-tile"><div class="label">Certificates</div><div class="value">{{ stats.certificates }}</div></div>
+  </div>
+
+  <div class="grid grid-sidebar">
+    <div class="card" style="padding:0">
+      <div class="card-head" style="padding:22px 24px 0"><h3>Employees &amp; progress</h3></div>
+      <div class="table-wrap" style="border:0;border-top:1px solid var(--line);border-radius:0 0 var(--radius) var(--radius);margin-top:18px">
+        <table class="table">
+          <thead><tr><th>Employee</th><th>Programme</th><th>Status</th><th>Progress</th><th></th></tr></thead>
+          <tbody>
+          {% for emp in employees %}
+            {% with enrols=emp.user.enrollments.all %}
+            {% for e in enrols %}
+            <tr>
+              {% if forloop.first %}<td rowspan="{{ enrols|length }}" class="who"><strong>{{ emp.user.full_name }}</strong><span>{{ emp.job_title|default:emp.user.email }}{% if not emp.user.is_active %} · <em>deactivated</em>{% endif %}</span></td>{% endif %}
+              <td><span class="tag">{{ e.service.code }}</span> <span class="small">{{ e.service.title|nice_title|truncatewords:4 }}</span></td>
+              <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>{% if e.has_certificate and not e.certificate.is_revoked %}<div class="tiny mono mt-1"><a href="{{ e.certificate.get_absolute_url }}">{{ e.certificate.certificate_id }}</a></div>{% endif %}</td>
+              <td style="min-width:140px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
+              {% if forloop.first %}<td rowspan="{{ enrols|length }}" class="actions"><form method="post" action="{% url 'organisations:toggle_employee' emp.pk %}">{% csrf_token %}<button class="btn btn-xs btn-outline" type="submit">{% if emp.user.is_active %}Deactivate{% else %}Reactivate{% endif %}</button></form></td>{% endif %}
+            </tr>
+            {% empty %}
+            <tr>
+              <td class="who"><strong>{{ emp.user.full_name }}</strong><span>{{ emp.job_title|default:emp.user.email }}</span></td>
+              <td colspan="3" class="muted small">Not enrolled yet</td>
+              <td class="actions"><form method="post" action="{% url 'organisations:toggle_employee' emp.pk %}">{% csrf_token %}<button class="btn btn-xs btn-outline" type="submit">{% if emp.user.is_active %}Deactivate{% else %}Reactivate{% endif %}</button></form></td>
+            </tr>
+            {% endfor %}
+            {% endwith %}
+          {% empty %}
+            <tr><td colspan="5"><div class="empty">{% include "partials/icon.html" with name="users" %}<h3>No employees yet</h3><p>Add your first team member using the form on the right.</p></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <aside class="stack">
+      <form method="post" action="{% url 'organisations:add_employee' %}" class="card" novalidate>
+        {% csrf_token %}
+        <h3 class="mb-2">Add an employee</h3>
+        <div class="stack">
+          {% for field in add_form %}{% include "partials/field.html" %}{% endfor %}
+        </div>
+        <button class="btn btn-primary btn-block mt-2" type="submit">{% include "partials/icon.html" with name="user-plus" %} Add &amp; send invite</button>
+      </form>
+      {% if employees %}
+      <form method="post" action="{% url 'organisations:enrol_employee' %}" class="card" novalidate>
+        {% csrf_token %}
+        <h3 class="mb-2">Enrol in a programme</h3>
+        <div class="stack">{% for field in enrol_form %}{% include "partials/field.html" %}{% endfor %}</div>
+        <button class="btn btn-dark btn-block mt-2" type="submit">Enrol employee</button>
+      </form>
+      {% endif %}
+    </aside>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

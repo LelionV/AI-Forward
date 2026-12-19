@@ -1,0 +1,52 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Enrolments{% endblock %}
+{% block crumbs %}<strong>Enrolments &amp; payments</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>Enrolments &amp; payments</h1><p>Approve enrolment requests, confirm M-PESA payments and issue certificates.</p></div>
+</div>
+
+<div class="chip-tabs">
+  <a href="{% url 'portal:enrollments' %}" class="{% if not status and not payment and not request.GET.ready %}active{% endif %}">All</a>
+  <a href="?status=pending" class="{% if status == 'pending' %}active{% endif %}">Awaiting approval{% if nav_counts.enrollments %}<span class="n">{{ nav_counts.enrollments }}</span>{% endif %}</a>
+  <a href="?payment=submitted" class="{% if payment == 'submitted' %}active{% endif %}">Payments to confirm{% if nav_counts.payments %}<span class="n">{{ nav_counts.payments }}</span>{% endif %}</a>
+  <a href="?status=active" class="{% if status == 'active' %}active{% endif %}">Active</a>
+  <a href="?ready=1" class="{% if request.GET.ready %}active{% endif %}">Ready for certificate</a>
+  <a href="?status=completed" class="{% if status == 'completed' %}active{% endif %}">Completed</a>
+</div>
+
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Student, email, Student ID or M-PESA code">
+  <select name="service"><option value="">All services</option>{% for s in services %}<option value="{{ s.pk }}" {% if service == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.code }} · {{ s.title|nice_title|truncatewords:4 }}</option>{% endfor %}</select>
+  <select name="status"><option value="">Any status</option>{% for v, l in statuses %}<option value="{{ v }}" {% if status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <select name="payment"><option value="">Any payment</option>{% for v, l in payments %}<option value="{{ v }}" {% if payment == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <button class="btn btn-sm btn-dark" type="submit">Filter</button>
+  {% if q or service or status or payment %}<a class="small" href="{% url 'portal:enrollments' %}">Clear</a>{% endif %}
+</form>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Learner</th><th>Service</th><th>Status</th><th>Payment</th><th>Progress</th><th>Requested</th><th></th></tr></thead>
+      <tbody>
+      {% for e in page %}
+      <tr>
+        <td class="who"><a href="{% url 'portal:student_detail' e.student.student_profile.pk %}"><strong>{{ e.student.full_name }}</strong></a><span class="mono">{{ e.student.student_profile.student_id }}</span>{% if e.organisation %}<span> · {{ e.organisation.name }}</span>{% endif %}</td>
+        <td><span class="tag">{{ e.service.code }}</span> <span class="small">{{ e.get_mode_display }}</span></td>
+        <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>{% if e.has_certificate %}<div class="tiny mono mt-1">{{ e.certificate.certificate_id }}</div>{% endif %}</td>
+        <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
+        <td style="min-width:120px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
+        <td class="small muted">{{ e.created_at|date:"j M Y" }}</td>
+        <td class="actions">{% include "portal/_enrollment_actions.html" %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7"><div class="empty">{% include "partials/icon.html" with name="clipboard" %}<h3>Nothing here</h3><p>No enrolments match these filters.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "partials/pagination.html" %}
+{% endblock %}

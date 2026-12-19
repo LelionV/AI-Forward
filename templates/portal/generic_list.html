@@ -1,0 +1,36 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}{{ plural }}{% endblock %}
+{% block crumbs %}<strong>{{ plural }}</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>{{ plural }}</h1><p>{{ help_text }}</p></div>
+  <a class="btn btn-sm btn-primary" href="{% url create_url %}">{% include "partials/icon.html" with name="plus" %} New {{ title|lower }}</a>
+</div>
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr>{% for label, path in columns %}<th>{{ label }}</th>{% endfor %}<th></th></tr></thead>
+      <tbody>
+      {% for obj in page_obj %}
+      <tr>
+        {% for label, path in columns %}
+          {% with value=obj|attr:path %}
+          <td>{% if value is True %}<span class="badge ok">Yes</span>{% elif value is False %}<span class="badge muted">No</span>{% elif forloop.first %}<a href="{% url edit_url obj.pk %}" style="color:var(--ink);font-weight:600">{{ value }}</a>{% else %}<span class="small">{{ value|default_if_none:"—" }}</span>{% endif %}</td>
+          {% endwith %}
+        {% endfor %}
+        <td class="actions">
+          <a class="btn btn-xs btn-outline" href="{% url edit_url obj.pk %}">{% include "partials/icon.html" with name="edit" %} Edit</a>
+          <a class="btn btn-xs btn-danger" href="{% url delete_url obj.pk %}">{% include "partials/icon.html" with name="trash" %}</a>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="{{ columns|length|add:1 }}"><div class="empty"><h3>Nothing here yet</h3><p><a href="{% url create_url %}">Create the first {{ title|lower }}</a>.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% with page=page_obj %}{% include "partials/pagination.html" %}{% endwith %}
+{% endblock %}

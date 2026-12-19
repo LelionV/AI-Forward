@@ -1,0 +1,10 @@
+{% if messages %}
+<div class="messages{% if not portal %} container{% endif %}" role="status">
+  {% for message in messages %}
+  <div class="alert alert-{{ message.tags|default:'info' }}">
+    <span>{{ message }}</span>
+    <button type="button" class="close" aria-label="Dismiss">&times;</button>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

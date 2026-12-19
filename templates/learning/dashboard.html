@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}Dashboard · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="dash-head">
+  <div class="container flex between">
+    <div>
+      <div class="idline">{{ profile.student_id }}{% if is_employee %} · {{ user.employee_profile.organisation.name }}{% endif %}</div>
+      <h1>Welcome back, {{ user.get_short_name }}</h1>
+      <p class="mb-0">{% if is_employee %}Your organisation's AI training programmes{% else %}Your learning, progress and certificates in one place{% endif %}.</p>
+    </div>
+    <a class="btn btn-outline-light" href="{% url 'services:list' %}">Browse programmes</a>
+  </div>
+</section>
+
+<div class="container dash-body">
+  <div class="stat-tiles">
+    <div class="stat-tile"><div class="label">Programmes</div><div class="value">{{ stats.enrolled }}</div><div class="sub">enrolled</div></div>
+    <div class="stat-tile"><div class="label">Average progress</div><div class="value">{{ stats.average }}%</div><div class="sub">across active programmes</div></div>
+    <div class="stat-tile"><div class="label">Completed</div><div class="value">{{ stats.completed }}</div><div class="sub">programmes finished</div></div>
+    <div class="stat-tile"><div class="label">Certificates</div><div class="value">{{ stats.certificates }}</div><div class="sub">verifiable online</div></div>
+  </div>
+
+  <div class="grid grid-sidebar">
+    <div>
+      <div class="card">
+        <div class="card-head"><h3>My programmes</h3></div>
+        {% for e in enrollments %}
+        <div class="enrol-card">
+          <div class="top">
+            <div>
+              <span class="code">{{ e.service.code }} · {{ e.get_mode_display }}</span>
+              <h3><a href="{{ e.get_absolute_url }}" style="color:var(--ink)">{{ e.service.title }}</a></h3>
+            </div>
+            <span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>
+          </div>
+          {% if e.can_study %}
+          <div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div>
+          {% endif %}
+          <div class="meta">
+            <span>{{ e.service.units.all|length }} units · {{ e.service.duration_display }}</span>
+            <span>Tuition: <span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span></span>
+            {% if e.has_certificate and not e.certificate.is_revoked %}<a href="{{ e.certificate.get_absolute_url }}">{% include "partials/icon.html" with name="award" %} Certificate {{ e.certificate.certificate_id }}</a>{% endif %}
+          </div>
+          <div class="flex">
+            <a class="btn btn-sm {% if e.can_study %}btn-primary{% else %}btn-outline{% endif %}" href="{{ e.get_absolute_url }}">{% if e.can_study %}Continue learning{% else %}View details{% endif %}</a>
+            {% if not e.is_paid and e.status != "rejected" and e.status != "cancelled" and e.payment_status != "submitted" %}<a class="btn btn-sm btn-outline" href="{{ e.get_absolute_url }}#payment">Pay {{ e.amount_due|money }}</a>{% endif %}
+          </div>
+        </div>
+        {% empty %}
+        <div class="empty">
+          {% include "partials/icon.html" with name="book-open" %}
+          <h3>You're not enrolled yet</h3>
+          <p>Choose a programme below to get started.</p>
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if available %}
+      <div class="card mt-3">
+        <div class="card-head"><h3>Available programmes</h3><a class="small" href="{% url 'services:list' %}">Full syllabus →</a></div>
+        <div class="grid grid-2">
+          {% for s in available %}
+          <div class="level-card" style="padding:20px">
+            <span class="code">{{ s.code }} · {{ s.duration_display }}</span>
+            <h3 style="font-size:1rem">{{ s.title }}</h3>
+            <p class="small">{{ s.subtitle }}</p>
+            <div class="foot">
+              <span class="fee">{{ s.fee|money }}</span>
+              {% if s.is_open %}<a class="btn btn-xs btn-primary" href="{% url 'learning:enroll' s.slug %}">Enrol</a>{% else %}<span class="badge muted">Full</span>{% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <aside class="stack">
+      <div class="card">
+        <div class="flex mb-2"><span class="avatar avatar-lg">{{ user.full_name|initials }}</span>
+          <div><strong style="color:var(--ink);display:block">{{ user.full_name }}</strong><span class="small muted">{{ profile.get_background_display }}</span></div></div>
+        <dl class="kv">
+          <dt>Student ID</dt><dd class="mono">{{ profile.student_id }}</dd>
+          <dt>Email</dt><dd>{{ user.email }}</dd>
+          <dt>Location</dt><dd>{{ profile.city|default:"—" }}, {{ profile.country }}</dd>
+          <dt>Mode</dt><dd>{{ profile.get_preferred_mode_display }}</dd>
+        </dl>
+        <a class="btn btn-sm btn-outline btn-block mt-2" href="{% url 'accounts:profile' %}">Edit profile</a>
+      </div>
+
+      <div class="card">
+        <h3 class="mb-2">Announcements</h3>
+        {% for a in announcements %}
+        <div class="announcement"><h4>{{ a.title }}</h4><p>{{ a.body|linebreaksbr }}</p><time>{{ a.created_at|date:"j M Y" }}</time></div>
+        {% empty %}
+        <p class="muted small mb-0">No announcements right now.</p>
+        {% endfor %}
+      </div>
+
+      {% if site.mpesa_paybill %}
+      <div class="card">
+        <h3 class="mb-1">Paying with M-PESA</h3>
+        <p class="small muted">Paybill / Till <strong class="mono" style="color:var(--ink)">{{ site.mpesa_paybill }}</strong>. {{ site.mpesa_account_hint }}</p>
+        <p class="small muted mb-0">Then enter the transaction code on your programme page.</p>
+      </div>
+      {% endif %}
+    </aside>
+  </div>
+</div>
+{% endblock %}

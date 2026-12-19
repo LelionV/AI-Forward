@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}FAQ · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:64px">
+  <div class="container container-narrow">
+    <span class="eyebrow">Help Centre</span>
+    <h1>Frequently Asked Questions</h1>
+    <div class="faq-list">
+      {% for faq in faqs %}
+      <details class="faq-item"{% if forloop.first %} open{% endif %}>
+        <summary>{{ faq.question }} {% include "partials/icon.html" with name="chevron-down" %}</summary>
+        <div class="answer">{{ faq.answer|linebreaksbr }}</div>
+      </details>
+      {% empty %}
+      <div class="card"><p class="muted mb-0">No questions published yet.</p></div>
+      {% endfor %}
+    </div>
+    <div class="card mt-4 flex between">
+      <div><strong style="color:var(--ink);display:block">Still have questions?</strong><span class="muted small">Contact our admissions office directly.</span></div>
+      <a class="btn btn-dark" href="{% url 'core:contact' %}">Contact Us</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

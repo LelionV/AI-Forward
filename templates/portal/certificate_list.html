@@ -1,0 +1,49 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Certificates{% endblock %}
+{% block crumbs %}<strong>Certificates</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>Certificates</h1><p>Every certificate issued. Revoked certificates show as invalid on the public verification page.</p></div>
+  <a class="btn btn-sm btn-outline" href="{% url 'portal:enrollments' %}?ready=1">Learners ready for a certificate →</a>
+</div>
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Certificate ID, Student ID or name">
+  <button class="btn btn-sm btn-dark" type="submit">Search</button>
+</form>
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Certificate ID</th><th>Holder</th><th>Programme</th><th>Grade</th><th>Issued</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for c in page %}
+      <tr>
+        <td class="mono small"><a href="{{ c.get_absolute_url }}" target="_blank">{{ c.certificate_id }}</a></td>
+        <td class="who"><strong>{{ c.enrollment.student.full_name }}</strong><span class="mono">{{ c.enrollment.student.student_profile.student_id }}</span></td>
+        <td class="small">{{ c.enrollment.service.title|nice_title }}</td>
+        <td class="small">{{ c.grade|default:"—" }}</td>
+        <td class="small muted">{{ c.issued_at|date:"j M Y" }}{% if c.issued_by %}<br>by {{ c.issued_by.get_short_name }}{% endif %}</td>
+        <td>{% if c.is_revoked %}<span class="badge bad" title="{{ c.revoked_reason }}">Revoked</span>{% else %}<span class="badge ok">Valid</span>{% endif %}</td>
+        <td class="actions">
+          {% if c.is_revoked %}
+          <form method="post" action="{% url 'portal:certificate_action' c.pk %}">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn btn-xs btn-outline" type="submit">Restore</button></form>
+          {% else %}
+          <details class="menu-pop"><summary class="btn btn-xs btn-danger">Revoke</summary>
+            <div class="pop"><form method="post" action="{% url 'portal:certificate_action' c.pk %}" style="display:grid;gap:8px;padding:4px">{% csrf_token %}
+              <input type="hidden" name="action" value="revoke"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <input type="text" name="reason" placeholder="Reason (shown on verification)" required>
+              <button class="danger" type="submit">Revoke {{ c.certificate_id }}</button></form></div>
+          </details>
+          {% endif %}
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7"><div class="empty">{% include "partials/icon.html" with name="award" %}<h3>No certificates yet</h3><p>Issue certificates from the Enrolments screen once learners finish.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "partials/pagination.html" %}
+{% endblock %}

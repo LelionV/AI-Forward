@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}About · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head bg-navy">
+  <div class="container">
+    <span class="eyebrow">About {{ site.site_name }}</span>
+    <h1 style="max-width:20ch">Building Practical Artificial Intelligence Capability Across Africa</h1>
+    <p class="lead">{{ site.about_intro }}</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="split" style="grid-template-columns:1.1fr 1fr">
+      <div class="visual" style="aspect-ratio:16/11">
+        {% if site.about_image %}<img src="{{ site.about_image.url }}" alt="{{ site.site_name }} training hall">{% else %}{% include "partials/hero_art.html" with seed="ab" %}{% endif %}
+      </div>
+      <div>
+        <span class="eyebrow">Our Mission</span>
+        <h2 style="font-size:1.6rem">Accessible, Affordable, and Practical AI Education</h2>
+        <p class="muted">{{ site.mission }}</p>
+        <hr style="margin:28px 0">
+        <span class="eyebrow">Our Vision</span>
+        <h2 style="font-size:1.6rem">A Recognised Continental AI Education Brand</h2>
+        <p class="muted mb-0">{{ site.vision }}</p>
+      </div>
+    </div>
+
+    {% if site.founder_name or site.ceo_name %}
+    <hr style="margin:72px 0 56px">
+    <span class="eyebrow">Executive Leadership</span>
+    <h2>Guided by Builders &amp; Educators</h2>
+    <div class="grid grid-2 mt-3">
+      {% if site.founder_name %}
+      <div class="person">
+        <span class="role">Founder</span>
+        <h3>{{ site.founder_name }}</h3>
+        <p>{{ site.founder_bio }}</p>
+        <span class="meta">Contact: {{ site.contact_email }}</span>
+      </div>
+      {% endif %}
+      {% if site.ceo_name %}
+      <div class="person">
+        <span class="role">Chief Executive Officer</span>
+        <h3>{{ site.ceo_name }}</h3>
+        <p>{{ site.ceo_bio }}</p>
+        <span class="meta">Domain: {{ site.website }}</span>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-3" style="margin-top:64px">
+      <div class="step-card"><div class="feature-icon">{% include "partials/icon.html" with name="monitor" %}</div><h3>Online Learning</h3><p>Self-paced units, structured study notes, practical assignments, and direct instructor grading accessible from anywhere across Africa.</p></div>
+      <div class="step-card"><div class="feature-icon">{% include "partials/icon.html" with name="users" %}</div><h3>Physical Workshops</h3><p>In-person cohort sessions, school bootcamps, and university seminars tailored for collaborative hands-on practice.</p></div>
+      <div class="step-card"><div class="feature-icon">{% include "partials/icon.html" with name="building" %}</div><h3>Corporate &amp; Institutional</h3><p>Dedicated Employee Training Portal enabling organisations to enrol staff, track unit completion, and verify internal certification.</p></div>
+    </div>
+    <div class="center mt-4"><a class="btn btn-primary" href="{% url 'accounts:register' %}">Join the Next Cohort {% include "partials/icon.html" with name="arrow-right" %}</a></div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,71 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Overview{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>Good {% now "A" as ampm %}{% if ampm == "AM" %}morning{% else %}afternoon{% endif %}, {{ user.get_short_name }}</h1><p>Here's what needs your attention today.</p></div>
+  <div class="flex"><a class="btn btn-sm btn-outline" href="{% url 'portal:service_create' %}">{% include "partials/icon.html" with name="plus" %} New service</a><a class="btn btn-sm btn-primary" href="{% url 'portal:students' %}?status=pending">Review pending students</a></div>
+</div>
+
+<div class="kpis">
+  <div class="kpi{% if stats.pending_students %} alert-kpi{% endif %}"><div class="label">Pending approvals</div><div class="value">{{ stats.pending_students }}</div><div class="sub"><a href="{% url 'portal:students' %}?status=pending">Review students →</a></div></div>
+  <div class="kpi"><div class="label">Learners</div><div class="value">{{ stats.learners }}</div><div class="sub">{{ stats.organisations }} partner organisation{{ stats.organisations|pluralize }}</div></div>
+  <div class="kpi"><div class="label">Active enrolments</div><div class="value">{{ stats.active_enrollments }}</div><div class="sub">{{ stats.pending_enrollments }} awaiting review</div></div>
+  <div class="kpi"><div class="label">Revenue confirmed</div><div class="value">{{ stats.revenue|money }}</div><div class="sub">{{ stats.outstanding|money }} outstanding</div></div>
+</div>
+
+<div class="grid grid-2" style="margin-bottom:24px">
+  <div class="panel">
+    <div class="panel-head"><h3>New registrations</h3><span class="tiny muted">last 6 months</span></div>
+    <div class="panel-body">
+      {% if monthly %}
+      <div class="columns-chart">
+        {% for m in monthly %}<div class="col"><div class="bar" style="height:{{ m.pct }}%"><span>{{ m.total }}</span></div><div class="lbl">{{ m.month|date:"M" }}</div></div>{% endfor %}
+      </div>
+      {% else %}<p class="muted small mb-0">No registrations yet.</p>{% endif %}
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h3>Enrolments by service</h3><a class="small" href="{% url 'portal:services' %}">Manage services</a></div>
+    <div class="panel-body bars">
+      {% for s in by_service %}
+      <div class="bar-row"><span class="name" title="{{ s.title }}">{{ s.code }}</span><div class="track"><span style="width:{{ s.pct }}%"></span></div><span class="num">{{ s.total }}</span></div>
+      {% empty %}<p class="muted small mb-0">No active services.</p>{% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="grid grid-3">
+  <div class="panel">
+    <div class="panel-head"><h3>Recent registrations</h3><a class="small" href="{% url 'portal:students' %}">All</a></div>
+    {% for p in recent_students %}
+    <a class="list-row" href="{% url 'portal:student_detail' p.pk %}" style="color:inherit">
+      <span class="avatar">{{ p.user.full_name|initials }}</span>
+      <div class="who"><strong>{{ p.user.full_name }}</strong><span class="mono">{{ p.student_id }}</span></div>
+      <span class="badge {{ p.status|status_class }}">{{ p.status|capfirst }}</span>
+    </a>
+    {% empty %}<div class="panel-body muted small">No students yet.</div>{% endfor %}
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h3>Payments to confirm</h3><a class="small" href="{% url 'portal:enrollments' %}?payment=submitted">All</a></div>
+    {% for e in payments_to_confirm %}
+    <div class="list-row">
+      <div class="who"><strong>{{ e.student.full_name }}</strong><span><span class="mono">{{ e.payment_reference }}</span> · {{ e.amount_due|money }} · {{ e.service.code }}</span></div>
+      <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="action" value="confirm_payment"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn btn-xs btn-success" type="submit">Confirm</button></form>
+    </div>
+    {% empty %}<div class="panel-body muted small">Nothing waiting. 🎉</div>{% endfor %}
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h3>Ready for certificate</h3><a class="small" href="{% url 'portal:enrollments' %}?ready=1">All</a></div>
+    {% for e in awaiting_certificate %}
+    <div class="list-row">
+      <div class="who"><strong>{{ e.student.full_name }}</strong><span>{{ e.service.title|nice_title|truncatewords:4 }}</span></div>
+      <form method="post" action="{% url 'portal:enrollment_action' e.pk %}">{% csrf_token %}<input type="hidden" name="action" value="issue_certificate"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn btn-xs btn-primary" type="submit">Issue</button></form>
+    </div>
+    {% empty %}<div class="panel-body muted small">No learners awaiting certificates.</div>{% endfor %}
+  </div>
+</div>
+{% endblock %}

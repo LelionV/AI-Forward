@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Portal Sign In · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="auth-wrap bg-soft">
+  <div class="auth-card">
+    <h1>Portal Sign In</h1>
+    <p class="muted small mb-0">{{ site.site_name }} · Student, Employee &amp; Administrator Access</p>
+    <div class="segmented" role="tablist">
+      <a href="{% url 'accounts:login' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="{% if not admin_tab %}active{% endif %}">Student / Corporate</a>
+      <a href="{% url 'accounts:login' %}?as=admin{% if next %}&next={{ next|urlencode }}{% endif %}" class="{% if admin_tab %}active{% endif %}">Administrator</a>
+    </div>
+    {% if admin_tab %}<div class="callout mb-2 small">Administrators are taken straight to the management portal after signing in.</div>{% endif %}
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% include "partials/form_errors.html" %}
+      <div class="stack">
+        {% include "partials/field.html" with field=form.username %}
+        {% include "partials/field.html" with field=form.password %}
+      </div>
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="flex between mt-2"><span></span><a class="small" href="{% url 'accounts:password_reset' %}">Forgot password?</a></div>
+      <button class="btn btn-dark btn-block mt-2" type="submit">Sign In</button>
+    </form>
+    <p class="form-foot">New to {{ site.site_name }}? <a href="{% url 'accounts:register' %}">Create Student Account</a></p>
+  </div>
+</section>
+{% endblock %}

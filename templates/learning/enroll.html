@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}Enrol · {{ service.title }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:48px">
+  <div class="container container-narrow">
+    <a class="small" href="{{ service.get_absolute_url }}">← Back to {{ service.title|nice_title }}</a>
+    <form method="post" class="form-card mt-2" novalidate>
+      {% csrf_token %}
+      <span class="eyebrow mono" style="font-size:.78rem">{{ service.code }} · {{ service.duration_display }}</span>
+      <h2 style="font-size:1.6rem;margin-bottom:8px">Enrol in {{ service.title }}</h2>
+      <p class="muted">{{ service.subtitle }}</p>
+      <dl class="kv mt-2 mb-3">
+        <dt>Tuition</dt><dd class="mono">{{ service.fee|money }}</dd>
+        <dt>Units</dt><dd>{{ service.units.count }} ({{ service.total_hours }} hours)</dd>
+        <dt>Approval</dt><dd>{% if service.auto_approve_enrolment %}Instant: start learning right away{% else %}An administrator reviews your request{% endif %}</dd>
+      </dl>
+      {% include "partials/form_errors.html" %}
+      {% include "partials/field.html" with field=form.mode %}
+      <div class="callout mt-3">After enrolling you'll see payment instructions. Pay by M-PESA and submit the transaction code; study units unlock once your enrolment is active.</div>
+      <div class="form-actions"><button class="btn btn-primary" type="submit">Confirm enrolment</button><a class="btn btn-outline" href="{% url 'learning:dashboard' %}">Cancel</a></div>
+    </form>
+  </div>
+</section>
+{% endblock %}

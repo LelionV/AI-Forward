@@ -1,0 +1,111 @@
+{% load static site_tags %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ site.site_name }} — {{ site.tagline }}{% endblock %}</title>
+  <meta name="description" content="{% block meta_description %}{{ site.short_description }}{% endblock %}">
+  <meta property="og:title" content="{{ site.site_name }} — {{ site.tagline }}">
+  <meta property="og:description" content="{{ site.short_description }}">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1d3a'/%3E%3Cpath d='M8 9l7 7-7 7' fill='none' stroke='%2367e8f9' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M17 9l7 7-7 7' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/site.css' %}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+{% block shell %}
+{% with ns=request.resolver_match.namespace un=request.resolver_match.url_name %}
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="{% url 'core:home' %}">{% include "partials/brand_mark.html" %}{{ site.site_name }}</a>
+    <nav class="main-nav" id="main-nav" aria-label="Main">
+      <a href="{% url 'services:list' %}" class="{% if ns == 'services' %}active{% endif %}">Programmes</a>
+      <a href="{% url 'core:corporate' %}" class="{% if un == 'corporate' %}active{% endif %}">Corporate</a>
+      <a href="{% url 'organisations:portal' %}" class="{% if ns == 'organisations' %}active{% endif %}">Employee Portal</a>
+      <a href="{% url 'core:verify' %}" class="{% if un == 'verify' or un == 'certificate' %}active{% endif %}">Certificates</a>
+      <a href="{% url 'core:about' %}" class="{% if un == 'about' %}active{% endif %}">About</a>
+    </nav>
+    <div class="header-actions">
+      {% if user.is_authenticated %}
+        <details class="user-menu">
+          <summary><span class="avatar">{{ user.full_name|initials }}</span><span class="small" style="color:var(--ink);font-weight:500">{{ user.get_short_name }}</span>{% include "partials/icon.html" with name="chevron-down" %}</summary>
+          <div class="menu">
+            <div class="menu-head"><strong style="color:var(--ink);display:block">{{ user.full_name }}</strong><span class="tiny muted">{{ user.email }}</span>
+              {% if user.student_profile %}<div class="tiny mono" style="color:var(--accent-dark);margin-top:4px">{{ user.student_profile.student_id }}</div>{% endif %}</div>
+            {% if user.is_staff %}<a href="{% url 'portal:overview' %}">Management portal</a>{% endif %}
+            {% if user.coordinated_organisation %}<a href="{% url 'organisations:dashboard' %}">Organisation portal</a>{% endif %}
+            {% if user.student_profile %}<a href="{% url 'learning:dashboard' %}">My dashboard</a>{% endif %}
+            <a href="{% url 'accounts:profile' %}">Profile settings</a>
+            <a href="{% url 'accounts:password_change' %}">Change password</a>
+            <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form>
+          </div>
+        </details>
+      {% else %}
+        <a class="btn btn-outline" href="{% url 'accounts:register' %}">Register</a>
+        <a class="btn btn-dark" href="{% url 'accounts:login' %}">Student Portal</a>
+      {% endif %}
+      <button class="nav-toggle" type="button" data-toggle="#main-nav" aria-controls="main-nav" aria-expanded="false" aria-label="Open menu">{% include "partials/icon.html" with name="menu" %}</button>
+    </div>
+  </div>
+</header>
+{% endwith %}
+
+{% include "partials/messages.html" %}
+
+<main id="content">{% block content %}{% endblock %}</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <div class="f-brand">{{ site.site_name }}</div>
+        <div class="f-tag">{{ site.tagline }}</div>
+        <p>{{ site.short_description }}</p>
+        <div class="f-meta">
+          {% if site.website %}<span>Website: {{ site.website }}</span>{% endif %}
+          {% if site.contact_email %}<span>Email: {{ site.contact_email }}</span>{% endif %}
+          {% if site.founder_name %}<span>Founder: {{ site.founder_name }}</span>{% endif %}
+          {% if site.ceo_name %}<span>CEO: {{ site.ceo_name }}</span>{% endif %}
+        </div>
+      </div>
+      <div>
+        <h3>Programmes</h3>
+        <ul>
+          {% for s in footer_services %}<li><a href="{{ s.get_absolute_url }}">{{ s.title|nice_title }}</a></li>
+          {% empty %}<li><a href="{% url 'services:list' %}">All programmes</a></li>{% endfor %}
+        </ul>
+      </div>
+      <div>
+        <h3>Portals &amp; Training</h3>
+        <ul>
+          <li><a href="{% url 'accounts:register' %}">Student Registration</a></li>
+          <li><a href="{% url 'accounts:login' %}">Student &amp; Admin Login</a></li>
+          <li><a href="{% url 'organisations:portal' %}">Employee Training Portal</a></li>
+          <li><a href="{% url 'core:corporate' %}">Corporate Training</a></li>
+          <li><a href="{% url 'core:verify' %}">Verify Certificates</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Company &amp; Governance</h3>
+        <ul>
+          <li><a href="{% url 'core:about' %}">About Us</a></li>
+          <li><a href="{% url 'core:contact' %}">Contact Us</a></li>
+          <li><a href="{% url 'core:faq' %}">Frequently Asked Questions</a></li>
+          <li><a href="{% url 'core:privacy' %}">Privacy Policy</a></li>
+          <li><a href="{% url 'core:terms' %}">Terms and Conditions</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>&copy; {% now "Y" %} {{ site.site_name }}. All rights reserved.</span>
+      <span>{{ site.location }}</span>
+    </div>
+  </div>
+</footer>
+{% endblock shell %}
+<script src="{% static 'js/site.js' %}" defer></script>
+</body>
+</html>

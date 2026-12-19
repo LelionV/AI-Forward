@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Contact · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:64px">
+  <div class="container grid grid-sidebar-left" style="grid-template-columns:380px minmax(0,1fr);gap:40px">
+    <div>
+      <span class="eyebrow">Get in Touch</span>
+      <h1 style="font-size:2.4rem">Contact {{ site.site_name }}</h1>
+      <p class="muted">Questions about student registration, physical cohorts, M-PESA fee payments, or institutional partnerships? Reach our leadership and admissions team directly.</p>
+      <div class="info-panel mt-3">
+        <div class="info-item">{% include "partials/icon.html" with name="mail" %}<div><strong>Official Email</strong><span><a href="mailto:{{ site.contact_email }}">{{ site.contact_email }}</a></span></div></div>
+        {% if site.contact_phone %}<div class="info-item">{% include "partials/icon.html" with name="phone" %}<div><strong>Phone</strong><span>{{ site.contact_phone }}</span></div></div>{% endif %}
+        <div class="info-item">{% include "partials/icon.html" with name="globe" %}<div><strong>Website</strong><span>{{ site.website }}</span></div></div>
+        <div class="info-item">{% include "partials/icon.html" with name="map-pin" %}<div><strong>Regional Hub</strong><span>{{ site.location }}</span></div></div>
+      </div>
+    </div>
+    <form method="post" class="form-card" novalidate>
+      {% csrf_token %}
+      <h2>Send a Direct Message</h2>
+      {% include "partials/form_errors.html" %}
+      <div class="form-grid">
+        {% include "partials/field.html" with field=form.name %}
+        {% include "partials/field.html" with field=form.email %}
+        {% include "partials/field.html" with field=form.phone %}
+        {% include "partials/field.html" with field=form.subject %}
+        {% include "partials/field.html" with field=form.message full=True %}
+      </div>
+      <div class="form-actions"><button class="btn btn-dark" type="submit">Send Message</button></div>
+    </form>
+  </div>
+</section>
+{% endblock %}

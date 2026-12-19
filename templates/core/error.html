@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · {{ site.site_name }}{% endblock %}
+{% block content %}
+<section class="section">
+  <div class="container status-hero">
+    <div class="stat-figure" style="font-size:4rem;color:var(--accent)">{{ code }}</div>
+    <h1 style="font-size:2rem">{{ title }}</h1>
+    <p class="muted">{{ text }}</p>
+    <a class="btn btn-dark" href="{% url 'core:home' %}">Back to home</a>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% load site_tags %}
+
+{% block title %}{% if service %}{{ service.title|nice_title }} · {% endif %}Programmes · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <div class="container">
+    <span class="eyebrow">Academic Curriculum</span>
+    <h1>Our {{ programmes|length|default:"" }} AI Training Level{{ programmes|length|pluralize }}</h1>
+    <p class="lead">Structured progression from foundational concepts to enterprise automation and AI engineering. Select a level below to inspect every unit, objective, and tuition tier.</p>
+    {% if programmes %}
+    <nav class="tabs" aria-label="Training levels">
+      {% for p in programmes %}
+        <a class="tab{% if service and p.pk == service.pk %} active{% endif %}" href="{{ p.get_absolute_url }}">{{ p.code }} · {{ p.short_label }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+  </div>
+</section>
+
+<section class="section bg-soft" style="padding-top:40px">
+  <div class="container">
+  {% if service %}
+    <div class="programme-layout">
+      <aside class="programme-card">
+        <div class="thumb">
+          {% if service.image %}<img src="{{ service.image.url }}" alt="{{ service.title }}">{% else %}{% include "partials/hero_art.html" with seed=service.pk %}{% endif %}
+        </div>
+        <div class="body">
+          <span class="code">{{ service.code }} · {{ service.duration_display }}</span>
+          <h2>{{ service.title }}</h2>
+          {% if service.subtitle %}<p class="subtitle">{{ service.subtitle }}</p>{% endif %}
+          <p class="desc">{{ service.description }}</p>
+          <dl class="facts">
+            <div class="fact"><dt>Tuition Fee</dt><dd class="mono">{{ service.fee|money }}</dd></div>
+            <div class="fact"><dt>Delivery</dt><dd>{{ service.delivery_display }}</dd></div>
+            {% if service.audience %}<div class="fact"><dt>Audience</dt><dd>{{ service.audience }}</dd></div>{% endif %}
+            <div class="fact"><dt>Study time</dt><dd>{{ service.total_hours }} hours</dd></div>
+          </dl>
+          <div class="mt-3">
+            {% if enrollment %}
+              <a class="btn btn-dark btn-block" href="{{ enrollment.get_absolute_url }}">View my enrolment · {{ enrollment.get_status_display }}</a>
+            {% elif not service.is_open %}
+              <span class="btn btn-outline btn-block disabled">Enrolment closed</span>
+            {% elif user.is_authenticated and user.student_profile.is_approved %}
+              <a class="btn btn-primary btn-block" href="{% url 'learning:enroll' service.slug %}">Enroll in {{ service.short_label }} {% include "partials/icon.html" with name="arrow-right" %}</a>
+            {% elif user.is_authenticated and user.student_profile %}
+              <span class="btn btn-outline btn-block disabled">Awaiting account approval</span>
+            {% elif user.is_authenticated %}
+              <span class="btn btn-outline btn-block disabled">Student accounts only</span>
+            {% else %}
+              <a class="btn btn-primary btn-block" href="{% url 'accounts:register' %}?service={{ service.pk }}">Enroll in {{ service.short_label }} {% include "partials/icon.html" with name="arrow-right" %}</a>
+            {% endif %}
+          </div>
+        </div>
+      </aside>
+
+      <div class="units-card">
+        <div class="head">
+          <div>
+            <h3>Curriculum Units &amp; Learning Objectives</h3>
+            <p>Each unit includes structured study materials, practical exercises, and assessment tracking inside your Student Dashboard.</p>
+          </div>
+          <span class="count-pill">{{ units|length }} Unit{{ units|length|pluralize }}</span>
+        </div>
+        {% for unit in units %}
+        <article class="unit-row">
+          <div class="top">
+            <h4>{{ unit.order|stringformat:"02d" }}. {{ unit.title }}</h4>
+            <span class="hours">{{ unit.hours }} Hour{{ unit.hours|pluralize }}</span>
+          </div>
+          <p>{{ unit.summary }}</p>
+          {% if unit.learning_outcomes %}<div class="outcomes"><strong>Learning Outcomes:</strong> {{ unit.learning_outcomes }}</div>{% endif %}
+        </article>
+        {% empty %}
+        <div class="empty"><p>The unit outline for this programme is being finalised.</p></div>
+        {% endfor %}
+      </div>
+    </div>
+  {% else %}
+    <div class="card center"><h3>No programmes published yet</h3><p class="muted mb-0">Please check back soon.</p></div>
+  {% endif %}
+  </div>
+</section>
+{% endblock %}

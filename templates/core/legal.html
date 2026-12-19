@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}{{ title }} · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <div class="container container-narrow">
+    <span class="eyebrow">Company &amp; Governance</span>
+    <h1>{{ title }}</h1>
+    <p class="muted small mb-0">Last updated {{ site.updated_at|date:"j F Y" }}</p>
+  </div>
+</section>
+<section class="section-sm">
+  <div class="container container-narrow prose">
+    {% if body %}
+      {% for para in body|paragraphs %}<p>{{ para|linebreaksbr }}</p>{% endfor %}
+    {% else %}
+      <div class="callout">This page hasn't been written yet. Administrators can add it under <strong>Management portal → Site settings → Legal pages</strong>.</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

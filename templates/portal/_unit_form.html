@@ -1,0 +1,22 @@
+{# One unit in the service formset. Used for existing units and the blank template. #}
+<div class="formset-unit{% if uf.DELETE.value %} marked-delete{% endif %}">
+  {% for hidden in uf.hidden_fields %}{{ hidden }}{% endfor %}
+  {% if uf.instance.pk %}<label class="delete-toggle">{{ uf.DELETE }} Remove</label>{% endif %}
+  {% if uf.non_field_errors %}<div class="non-field-errors">{{ uf.non_field_errors }}</div>{% endif %}
+  <div class="unit-grid">
+    {% include "partials/field.html" with field=uf.order %}
+    {% include "partials/field.html" with field=uf.title %}
+    {% include "partials/field.html" with field=uf.hours %}
+  </div>
+  <div class="unit-grid-2">
+    {% include "partials/field.html" with field=uf.summary %}
+    {% include "partials/field.html" with field=uf.learning_outcomes %}
+  </div>
+  <details class="more mt-1">
+    <summary class="small" style="color:var(--accent-dark)">Study notes &amp; resources for learners ▾</summary>
+    <div class="unit-grid-2">
+      {% include "partials/field.html" with field=uf.content %}
+      {% include "partials/field.html" with field=uf.resource_url %}
+    </div>
+  </details>
+</div>

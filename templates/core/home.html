@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% load site_tags %}
+
+{% block content %}
+<section class="hero">
+  <div class="container hero-grid">
+    <div>
+      <span class="eyebrow">{{ site.hero_eyebrow }}</span>
+      <h1>{{ site.hero_title }}</h1>
+      <p class="lead">{{ site.hero_subtitle }}</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="{% url 'accounts:register' %}">Register as Student {% include "partials/icon.html" with name="arrow-right" %}</a>
+        <a class="btn btn-outline" href="{% url 'services:list' %}">Explore {{ level_count }} Training Level{{ level_count|pluralize }}</a>
+      </div>
+      <div class="hero-meta">
+        <span>{% include "partials/icon.html" with name="check" sw="2.4" %} Online, Physical &amp; Corporate Cohorts</span>
+        <span>{% include "partials/icon.html" with name="check" sw="2.4" %} Verified Internal Certificates</span>
+        <span>{% include "partials/icon.html" with name="check" sw="2.4" %} M-PESA Ready Tuition Plans</span>
+      </div>
+    </div>
+    <div class="visual">
+      {% if site.hero_image %}
+        <img src="{{ site.hero_image.url }}" alt="Students and professionals learning at {{ site.site_name }}">
+      {% else %}
+        {% include "partials/hero_art.html" with seed="h" %}
+        <div class="visual-caption">
+          <span class="dot"></span>
+          <div><strong>Next cohort now enrolling</strong><span>Online across Africa · Physical hub in Nairobi</span></div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<div class="stats-wrap">
+  <div class="container stats-band">
+    <div class="stat"><div class="stat-figure">{{ level_count }} Level{{ level_count|pluralize }}</div><div class="stat-label">Foundations to Advanced AI Engineering</div></div>
+    <div class="stat"><div class="stat-figure">{{ unit_total }} Units</div><div class="stat-label">Structured lessons &amp; practical projects</div></div>
+    <div class="stat"><div class="stat-figure">3 Modes</div><div class="stat-label">Online, Physical &amp; Corporate Workshops</div></div>
+    <div class="stat"><div class="stat-figure">{% if lowest_fee %}{{ lowest_fee|money }}+{% else %}Flexible{% endif %}</div><div class="stat-label">Affordable local tuition &amp; verification</div></div>
+  </div>
+</div>
+
+<section class="section bg-soft">
+  <div class="container">
+    <div class="section-head">
+      <div>
+        <span class="eyebrow">Curriculum Architecture</span>
+        <h2>Four Progressive Training Levels</h2>
+        <p>Start with core AI literacy or advance directly into workplace automation, applied departmental workflows, and African AI product engineering.</p>
+      </div>
+      <a class="btn btn-ghost" href="{% url 'services:list' %}">View Full Syllabus {% include "partials/icon.html" with name="arrow-right" %}</a>
+    </div>
+    <div class="grid grid-4">
+      {% for p in programmes %}
+      <a class="level-card" href="{{ p.get_absolute_url }}">
+        <span class="code">{{ p.code }} · {{ p.duration_display }}</span>
+        <h3>{{ p.title }}</h3>
+        <p>{{ p.subtitle|default:p.short_description }}</p>
+        <div class="foot"><span class="fee">{{ p.fee|money }}</span><span class="units">{{ p.units.count }} units</span></div>
+      </a>
+      {% empty %}
+      <div class="card"><p class="muted mb-0">Programmes will appear here once an administrator publishes them.</p></div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container split">
+    <div class="visual" style="aspect-ratio: 5/5.4">
+      {% if site.about_image %}<img src="{{ site.about_image.url }}" alt="{{ site.site_name }} graduate">{% else %}{% include "partials/hero_art.html" with seed="b" %}{% endif %}
+    </div>
+    <div>
+      <span class="eyebrow">Built for Africa's Workforce &amp; Youth</span>
+      <h2>Training Built Around Real African Opportunities</h2>
+      <p class="lead" style="font-size:1.08rem">Whether you are preparing for university, graduating into a competitive job market, or modernising accounting, marketing, and operations inside an African enterprise, every programme teaches immediately usable skills.</p>
+      <div class="feature-list">
+        <div><div class="feature-icon">{% include "partials/icon.html" with name="graduation" %}</div><h4>University &amp; Secondary Graduates</h4><p>Receive a personal Student ID, guided learning materials, graded projects, and a verifiable credential employers can inspect online.</p></div>
+        <div><div class="feature-icon">{% include "partials/icon.html" with name="briefcase" %}</div><h4>Working Professionals</h4><p>Apply AI directly to Excel analysis, report drafting, finance reconciliation, customer communication, and workflow automation.</p></div>
+        <div><div class="feature-icon">{% include "partials/icon.html" with name="building" %}</div><h4>Businesses &amp; Institutions</h4><p>Enrol entire teams through our Employee Training Portal with progress tracking and downloadable completion reports.</p></div>
+        <div><div class="feature-icon">{% include "partials/icon.html" with name="smartphone" %}</div><h4>Accessible &amp; M-PESA Ready</h4><p>Structured for mobile and desktop access with transparent {{ site.mpesa_paybill|yesno:"KES pricing and M-PESA Paybill payments,KES pricing and M-PESA payment confirmation" }}.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section-sm" style="padding-top:0;padding-bottom:96px">
+  <div class="container cta-pair">
+    <div class="cta-card dark">
+      <div>
+        <div class="feature-icon" style="background:rgba(103,232,249,.12);color:#67e8f9">{% include "partials/icon.html" with name="users" %}</div>
+        <h3>Upskill Your Entire Organisation</h3>
+        <p>Register your company or institution in the Employee Training Portal, enrol staff into targeted levels, monitor unit completion, and export official compliance reports.</p>
+      </div>
+      <div class="flex">
+        <a class="btn btn-light" href="{% url 'organisations:portal' %}">Open Employee Portal</a>
+        <a class="btn btn-outline-light" href="{% url 'core:corporate' %}">Corporate Workshops</a>
+      </div>
+    </div>
+    <div class="cta-card light">
+      <div>
+        <div class="feature-icon">{% include "partials/icon.html" with name="shield-check" %}</div>
+        <h3>Instant Certificate Verification</h3>
+        <p>Employers, universities, and institutions can verify any {{ site.site_name }} internal certificate using the graduate's Certificate ID or Student Identification Number.</p>
+      </div>
+      <div><a class="btn btn-ghost" href="{% url 'core:verify' %}">Verify a Certificate {% include "partials/icon.html" with name="arrow-right" %}</a></div>
+    </div>
+  </div>
+</section>
+{% endblock %}

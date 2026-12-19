@@ -1,0 +1,76 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}{% if service %}Edit {{ service.code }}{% else %}New service{% endif %}{% endblock %}
+{% block crumbs %}<a href="{% url 'portal:services' %}">Services</a> / <strong>{% if service %}{{ service.code }}{% else %}New{% endif %}</strong>{% endblock %}
+
+{% block portal_content %}
+<form method="post" enctype="multipart/form-data" novalidate>
+  {% csrf_token %}
+  <div class="page-title">
+    <div><h1>{% if service %}{{ service.title|nice_title }}{% else %}Add a service{% endif %}</h1><p>{% if service %}Last updated {{ service.updated_at|date:"j M Y, H:i" }}{% else %}Create a programme, workshop or corporate package.{% endif %}</p></div>
+    {% if service %}<a class="btn btn-sm btn-outline" href="{{ service.get_absolute_url }}" target="_blank">{% include "partials/icon.html" with name="eye" %} View on site</a>{% endif %}
+  </div>
+
+  {% include "partials/form_errors.html" %}
+  {% if formset.non_form_errors %}<div class="non-field-errors">{{ formset.non_form_errors }}</div>{% endif %}
+
+  <div class="grid grid-sidebar" style="grid-template-columns:minmax(0,1fr) 340px">
+    <div class="stack">
+      <div class="panel"><div class="panel-head"><h3>Details</h3></div><div class="panel-body">
+        <div class="form-grid">
+          {% include "partials/field.html" with field=form.title full=True %}
+          {% include "partials/field.html" with field=form.code %}
+          {% include "partials/field.html" with field=form.category %}
+          {% include "partials/field.html" with field=form.subtitle full=True %}
+          {% include "partials/field.html" with field=form.short_description full=True %}
+          {% include "partials/field.html" with field=form.description full=True %}
+          {% include "partials/field.html" with field=form.audience full=True %}
+        </div>
+      </div></div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>Curriculum units</h3><button class="btn btn-xs btn-outline" type="button" data-add-unit>{% include "partials/icon.html" with name="plus" %} Add unit</button></div>
+        <div class="panel-body">
+          {{ formset.management_form }}
+          <div id="unit-forms">
+            {% for uf in formset %}{% include "portal/_unit_form.html" %}{% endfor %}
+          </div>
+          <template id="unit-empty-form">{% with uf=formset.empty_form %}{% include "portal/_unit_form.html" %}{% endwith %}</template>
+          <p class="tiny muted mt-2 mb-0">Blank unit rows are ignored. Units are shown publicly in order; study notes are visible only to active learners.</p>
+        </div>
+      </div>
+    </div>
+
+    <aside class="stack">
+      <div class="panel"><div class="panel-head"><h3>Pricing &amp; schedule</h3></div><div class="panel-body stack">
+        {% include "partials/field.html" with field=form.fee %}
+        {% include "partials/field.html" with field=form.duration_weeks %}
+        {% include "partials/field.html" with field=form.duration_label %}
+        {% include "partials/field.html" with field=form.capacity %}
+        {% include "partials/field.html" with field=form.order %}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>Delivery modes</h3></div><div class="panel-body stack">
+        {% include "partials/field.html" with field=form.delivery_online %}
+        {% include "partials/field.html" with field=form.delivery_physical %}
+        {% include "partials/field.html" with field=form.delivery_corporate %}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>Visibility &amp; enrolment</h3></div><div class="panel-body stack">
+        {% include "partials/field.html" with field=form.is_active %}
+        {% include "partials/field.html" with field=form.accepts_enrolment %}
+        {% include "partials/field.html" with field=form.auto_approve_enrolment %}
+        {% include "partials/field.html" with field=form.is_featured %}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>Image</h3></div><div class="panel-body">
+        {% if service.image %}<img src="{{ service.image.url }}" alt="" style="border-radius:10px;margin-bottom:12px">{% endif %}
+        {% include "partials/field.html" with field=form.image %}
+      </div></div>
+    </aside>
+  </div>
+
+  <div class="sticky-actions">
+    <a class="btn btn-sm btn-outline" href="{% url 'portal:services' %}">Cancel</a>
+    <button class="btn btn-sm btn-outline" type="submit" name="save_continue">Save &amp; keep editing</button>
+    <button class="btn btn-sm btn-primary" type="submit">Save service</button>
+  </div>
+</form>
+{% endblock %}

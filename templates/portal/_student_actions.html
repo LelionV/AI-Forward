@@ -1,0 +1,26 @@
+{# Approve / reject / suspend controls for one StudentProfile (p). #}
+<details class="menu-pop">
+  <summary class="btn btn-xs btn-outline">Actions {% include "partials/icon.html" with name="chevron-down" %}</summary>
+  <div class="pop">
+    <a href="{% url 'portal:student_detail' p.pk %}">{% include "partials/icon.html" with name="eye" %} View profile</a>
+    <hr>
+    {% if p.status != "approved" %}
+    <form method="post" action="{% url 'portal:student_action' p.pk %}">{% csrf_token %}
+      <input type="hidden" name="action" value="{% if p.status == 'suspended' %}reinstate{% else %}approve{% endif %}"><input type="hidden" name="activate_enrollments" value="on"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button type="submit">✓ {% if p.status == 'suspended' %}Reinstate{% else %}Approve{% endif %} &amp; activate enrolments</button>
+    </form>
+    {% endif %}
+    {% if p.status == "pending" %}
+    <form method="post" action="{% url 'portal:student_action' p.pk %}">{% csrf_token %}
+      <input type="hidden" name="action" value="reject"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button class="danger" type="submit" data-confirm="Reject {{ p.user.full_name }}'s registration?">✕ Reject</button>
+    </form>
+    {% endif %}
+    {% if p.status == "approved" %}
+    <form method="post" action="{% url 'portal:student_action' p.pk %}">{% csrf_token %}
+      <input type="hidden" name="action" value="suspend"><input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button class="danger" type="submit" data-confirm="Suspend {{ p.user.full_name }}? They won't be able to sign in.">Suspend account</button>
+    </form>
+    {% endif %}
+  </div>
+</details>

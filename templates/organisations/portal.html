@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Employee Training Portal · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:56px">
+  <div class="container grid grid-sidebar-left" style="grid-template-columns:400px minmax(0,1fr);gap:40px">
+    <div>
+      <span class="eyebrow flex" style="gap:8px">{% include "partials/icon.html" with name="building" %} Corporate &amp; Institutional Portal</span>
+      <h1 style="font-size:2.3rem">Employee Training Portal</h1>
+      <p class="muted">Register your organisation to enrol staff across {{ site.site_name }}'s training levels, monitor unit completion in real time, and export verified completion reports.</p>
+      <div class="info-panel mt-3">
+        <div class="info-item">{% include "partials/icon.html" with name="user-plus" %}<div><strong>Add your team</strong><p>Employees receive an email invite to set their own password.</p></div></div>
+        <div class="info-item">{% include "partials/icon.html" with name="clipboard" %}<div><strong>Track progress</strong><p>See every employee's unit completion and certificate status.</p></div></div>
+        <div class="info-item">{% include "partials/icon.html" with name="download" %}<div><strong>Export reports</strong><p>Download CSV completion reports for HR and compliance.</p></div></div>
+      </div>
+      <div class="card mt-3">
+        <strong style="color:var(--ink)">Already registered?</strong>
+        <p class="small muted">Both Organisation Coordinators and enrolled Employees sign in using the unified Portal Login.</p>
+        <a class="btn btn-sm btn-dark" href="{% url 'accounts:login' %}">Sign In to Corporate or Employee Account</a>
+      </div>
+    </div>
+
+    <form method="post" class="form-card" novalidate>
+      {% csrf_token %}
+      <h2>Register Your Organisation</h2>
+      {% include "partials/form_errors.html" %}
+      <div class="form-grid">
+        {% include "partials/field.html" with field=form.name full=True %}
+        {% include "partials/field.html" with field=form.industry %}
+        {% include "partials/field.html" with field=form.country %}
+        {% include "partials/field.html" with field=form.coordinator_name %}
+        {% include "partials/field.html" with field=form.phone %}
+        {% include "partials/field.html" with field=form.email %}
+        {% include "partials/field.html" with field=form.password %}
+      </div>
+      <p class="small muted mt-2 mb-0">Organisation accounts are reviewed by our team before employees can be enrolled.</p>
+      <button class="btn btn-primary btn-block mt-3" type="submit">Register Organisation &amp; Open Portal</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

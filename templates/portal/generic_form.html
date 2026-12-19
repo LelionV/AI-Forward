@@ -1,0 +1,18 @@
+{% extends "portal/base_portal.html" %}
+{% block page_title %}{% if object %}Edit{% else %}New{% endif %} {{ title|lower }}{% endblock %}
+{% block crumbs %}<a href="{% url list_url %}">{{ plural }}</a> / <strong>{% if object %}Edit{% else %}New{% endif %}</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title"><div><h1>{% if object %}Edit {{ title|lower }}{% else %}New {{ title|lower }}{% endif %}</h1><p>{{ help_text }}</p></div></div>
+<form method="post" class="panel" style="max-width:760px" novalidate>
+  {% csrf_token %}
+  <div class="panel-body">
+    {% include "partials/form_errors.html" %}
+    <div class="form-grid">{% for field in form.visible_fields %}{% include "partials/field.html" with full=True %}{% endfor %}</div>
+    <div class="form-actions">
+      <button class="btn btn-sm btn-primary" type="submit">Save</button>
+      <a class="btn btn-sm btn-outline" href="{% url list_url %}">Cancel</a>
+    </div>
+  </div>
+</form>
+{% endblock %}

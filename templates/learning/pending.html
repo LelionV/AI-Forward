@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}My account · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft">
+  <div class="container status-hero">
+    {% if profile.status == "pending" %}
+      <div class="status-icon warn">{% include "partials/icon.html" with name="hourglass" %}</div>
+      <h1 style="font-size:2rem">Your registration is under review</h1>
+      <p class="muted">Thanks for registering, {{ user.get_short_name }}. Our admissions team reviews every new account. We'll email <strong>{{ user.email }}</strong> as soon as you're approved, usually within one business day.</p>
+    {% elif profile.status == "rejected" %}
+      <div class="status-icon bad">{% include "partials/icon.html" with name="x" %}</div>
+      <h1 style="font-size:2rem">Registration not approved</h1>
+      <p class="muted">Unfortunately we couldn't approve your account at this time.</p>
+    {% else %}
+      <div class="status-icon bad">{% include "partials/icon.html" with name="alert" %}</div>
+      <h1 style="font-size:2rem">Account suspended</h1>
+      <p class="muted">Access to learning materials is paused on this account.</p>
+    {% endif %}
+
+    {% if profile.review_note %}<div class="callout warn mt-2" style="text-align:left"><strong>Note from admissions:</strong> {{ profile.review_note }}</div>{% endif %}
+
+    <div class="card mt-3" style="text-align:left">
+      <dl class="kv">
+        <dt>Student ID</dt><dd class="mono">{{ profile.student_id }}</dd>
+        <dt>Status</dt><dd><span class="badge {{ profile.status|status_class }}">{{ profile.get_status_display }}</span></dd>
+        <dt>Registered</dt><dd>{{ profile.created_at|date:"j M Y, H:i" }}</dd>
+        {% for e in enrollments %}<dt>Requested programme</dt><dd>{{ e.service.title }} <span class="muted">· {{ e.amount_due|money }}</span></dd>{% endfor %}
+      </dl>
+
+      {% if profile.status == "pending" %}
+      <ol class="timeline">
+        <li class="done"><span class="dot">{% include "partials/icon.html" with name="check" sw="3" %}</span><div><strong>Account created</strong><span>Your Student ID has been issued.</span></div></li>
+        <li class="current"><span class="dot">2</span><div><strong>Admissions review</strong><span>An administrator checks your details and approves your account.</span></div></li>
+        <li><span class="dot">3</span><div><strong>Pay tuition &amp; start learning</strong><span>Submit your M-PESA payment code and unlock your study units.</span></div></li>
+        <li><span class="dot">4</span><div><strong>Earn your certificate</strong><span>Complete every unit to receive a verifiable certificate.</span></div></li>
+      </ol>
+      {% endif %}
+    </div>
+    <div class="flex mt-3" style="justify-content:center">
+      <a class="btn btn-outline" href="{% url 'accounts:profile' %}">Update my details</a>
+      <a class="btn btn-dark" href="{% url 'core:contact' %}">Contact admissions</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

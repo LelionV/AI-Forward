@@ -1,0 +1,78 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}{{ profile.user.full_name }}{% endblock %}
+{% block crumbs %}<a href="{% url 'portal:students' %}">Students</a> / <strong>{{ profile.user.full_name }}</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div class="flex">
+    <span class="avatar avatar-lg">{{ profile.user.full_name|initials }}</span>
+    <div><h1>{{ profile.user.full_name }}</h1><p><span class="mono">{{ profile.student_id }}</span> · {{ profile.user.email }} · <span class="badge {{ profile.status|status_class }}">{{ profile.get_status_display }}</span></p></div>
+  </div>
+  {% if user.is_superuser %}<a class="btn btn-sm btn-outline" href="{% url 'admin:accounts_user_change' profile.user.pk %}">Edit raw record</a>{% endif %}
+</div>
+
+<div class="grid grid-sidebar" style="grid-template-columns:minmax(0,1fr) 360px">
+  <div class="stack">
+    <div class="panel">
+      <div class="panel-head"><h3>Enrolments</h3><span class="tiny muted">{{ enrollments|length }} total</span></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Programme</th><th>Status</th><th>Payment</th><th>Progress</th><th></th></tr></thead>
+          <tbody>
+          {% for e in enrollments %}
+          <tr>
+            <td class="who"><strong>{{ e.service.title|nice_title }}</strong><span>{{ e.service.code }} · {{ e.get_mode_display }} · {{ e.created_at|date:"j M Y" }}</span></td>
+            <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span>{% if e.has_certificate %}<div class="tiny mono mt-1">{{ e.certificate.certificate_id }}{% if e.certificate.is_revoked %} (revoked){% endif %}</div>{% endif %}</td>
+            <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span><div class="tiny mono mt-1">{{ e.amount_due|money }}{% if e.payment_reference %} · {{ e.payment_reference }}{% endif %}</div></td>
+            <td style="min-width:130px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
+            <td class="actions">{% include "portal/_enrollment_actions.html" %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="muted small" style="padding:24px">No enrolments yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h3>Profile</h3></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Phone</dt><dd>{{ profile.user.phone|default:"—" }}</dd>
+          <dt>Location</dt><dd>{{ profile.city|default:"—" }}, {{ profile.country }}</dd>
+          <dt>Background</dt><dd>{{ profile.get_background_display }}</dd>
+          <dt>Preferred mode</dt><dd>{{ profile.get_preferred_mode_display }}</dd>
+          {% if profile.date_of_birth %}<dt>Date of birth</dt><dd>{{ profile.date_of_birth|date:"j M Y" }}</dd>{% endif %}
+          {% if employee %}<dt>Organisation</dt><dd><a href="{% url 'portal:organisation_detail' employee.organisation.pk %}">{{ employee.organisation.name }}</a>{% if employee.job_title %} · {{ employee.job_title }}{% endif %}</dd>{% endif %}
+          <dt>Registered</dt><dd>{{ profile.created_at|date:"j M Y, H:i" }}</dd>
+          <dt>Last sign-in</dt><dd>{{ profile.user.last_login|date:"j M Y, H:i"|default:"Never" }}</dd>
+          {% if profile.bio %}<dt>Bio</dt><dd>{{ profile.bio }}</dd>{% endif %}
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <aside class="stack">
+    <div class="panel">
+      <div class="panel-head"><h3>Account review</h3></div>
+      <div class="panel-body">
+        {% if profile.reviewed_at %}<p class="small muted">Last reviewed {{ profile.reviewed_at|date:"j M Y, H:i" }}{% if profile.reviewed_by %} by {{ profile.reviewed_by.full_name }}{% endif %}.</p>{% endif %}
+        {% if profile.review_note %}<div class="callout warn small mb-2">{{ profile.review_note }}</div>{% endif %}
+        <form method="post" action="{% url 'portal:student_action' profile.pk %}" class="stack">
+          {% csrf_token %}
+          <div class="field"><label for="note">Note to student (optional)</label><textarea id="note" name="note" rows="3" placeholder="Shown on their dashboard and in the email"></textarea></div>
+          {% if profile.status != "approved" %}
+          <label class="check"><input type="checkbox" name="activate_enrollments" checked> <span>Also activate their pending enrolments</span></label>
+          <button class="btn btn-success btn-block" name="action" value="{% if profile.status == 'suspended' %}reinstate{% else %}approve{% endif %}" type="submit">{% include "partials/icon.html" with name="check" %} {% if profile.status == 'suspended' %}Reinstate{% else %}Approve{% endif %} student</button>
+          {% endif %}
+          {% if profile.status == "pending" %}<button class="btn btn-danger btn-block" name="action" value="reject" type="submit">Reject registration</button>{% endif %}
+          {% if profile.status == "approved" %}<button class="btn btn-danger btn-block" name="action" value="suspend" type="submit" data-confirm="Suspend this account? The student won't be able to sign in.">Suspend account</button>{% endif %}
+          {% if profile.status == "rejected" %}<p class="tiny muted mb-0">Approving a rejected student restores full access.</p>{% endif %}
+        </form>
+      </div>
+    </div>
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% extends "portal/base_portal.html" %}
+{% block page_title %}Site settings{% endblock %}
+{% block crumbs %}<strong>Site settings</strong>{% endblock %}
+
+{% block portal_content %}
+<form method="post" enctype="multipart/form-data" novalidate>
+  {% csrf_token %}
+  <div class="page-title"><div><h1>Site settings</h1><p>Branding, contact details, payment instructions and registration rules for the public website.</p></div></div>
+  {% include "partials/form_errors.html" %}
+  <div class="stack" style="max-width:900px">
+    {% for title, fields in form.sections %}
+    <div class="panel">
+      <div class="panel-head"><h3>{{ title }}</h3></div>
+      <div class="panel-body"><div class="form-grid">
+        {% for field in fields %}{% include "partials/field.html" with full=True %}{% endfor %}
+      </div></div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="sticky-actions" style="max-width:900px"><button class="btn btn-sm btn-primary" type="submit">Save settings</button></div>
+</form>
+{% endblock %}

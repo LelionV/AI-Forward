@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Student Registration · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:56px">
+  <div class="container grid grid-sidebar-left" style="grid-template-columns:380px minmax(0,1fr);gap:40px">
+    <div>
+      <span class="eyebrow">Admissions &amp; Enrolment</span>
+      <h1 style="font-size:2.2rem">Student Registration</h1>
+      <p class="muted">Create your personal {{ site.site_name }} account to receive a unique Student Identification Number, access structured learning units, submit assignments, and track certification progress.</p>
+      <div class="info-panel mt-3">
+        <div class="info-item">{% include "partials/icon.html" with name="user-check" %}<div><strong>Unique Student ID</strong><p>Automatically generated upon registration (format <span class="mono">AFA-{% now "Y" %}-XXXX</span>).</p></div></div>
+        <div class="info-item">{% include "partials/icon.html" with name="clipboard" %}<div><strong>Admin approval</strong><p>Admissions reviews every new account{% if site.auto_approve_students %} (currently approved automatically){% endif %}. You'll get an email as soon as you're approved.</p></div></div>
+        <div class="info-item">{% include "partials/icon.html" with name="lock" %}<div><strong>Server-Side Security</strong><p>Your password is hashed with scrypt on the server and never stored in the browser.</p></div></div>
+      </div>
+      <p class="mt-3 muted">Registering a company team?<br><a href="{% url 'organisations:portal' %}" style="font-weight:500">Use the Employee Training Portal</a></p>
+    </div>
+
+    <form method="post" class="form-card" novalidate>
+      {% csrf_token %}
+      <h2>Personal Details</h2>
+      {% include "partials/form_errors.html" %}
+      <div class="form-grid">
+        {% include "partials/field.html" with field=form.full_name full=True %}
+        {% include "partials/field.html" with field=form.email %}
+        {% include "partials/field.html" with field=form.phone %}
+        {% include "partials/field.html" with field=form.country %}
+        {% include "partials/field.html" with field=form.city %}
+        {% include "partials/field.html" with field=form.background %}
+        {% include "partials/field.html" with field=form.preferred_mode %}
+        {% include "partials/field.html" with field=form.service full=True %}
+        {% include "partials/field.html" with field=form.password1 %}
+        {% include "partials/field.html" with field=form.password2 %}
+      </div>
+      <div class="mt-2">
+        <label class="check">{{ form.agree }} <span>I agree to the <a href="{% url 'core:terms' %}" target="_blank">Terms and Conditions</a> and <a href="{% url 'core:privacy' %}" target="_blank">Privacy Policy</a>.</span></label>
+        {% if form.agree.errors %}<p class="small" style="color:var(--bad);margin:6px 0 0">You must accept the terms to register.</p>{% endif %}
+      </div>
+      <button class="btn btn-primary btn-block mt-3" type="submit">Complete Student Registration</button>
+      <p class="form-foot">Already registered? <a href="{% url 'accounts:login' %}">Sign in to Student Portal</a></p>
+    </form>
+  </div>
+</section>
+{% endblock %}

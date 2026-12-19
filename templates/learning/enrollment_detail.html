@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}{{ enrollment.service.title }} · My learning{% endblock %}
+
+{% block content %}
+<section class="dash-head" style="padding-bottom:88px">
+  <div class="container">
+    <a href="{% url 'learning:dashboard' %}" class="small" style="color:#94a3b8">← My dashboard</a>
+    <div class="flex between mt-1">
+      <div>
+        <div class="idline">{{ enrollment.service.code }} · {{ enrollment.get_mode_display }}</div>
+        <h1>{{ enrollment.service.title }}</h1>
+        <p class="mb-0">{{ enrollment.service.subtitle }}</p>
+      </div>
+      <span class="badge {{ enrollment.status|status_class }}" style="font-size:.85rem;padding:6px 14px">{{ enrollment.get_status_display }}</span>
+    </div>
+  </div>
+</section>
+
+<div class="container dash-body">
+  <div class="grid grid-sidebar">
+    <div class="card">
+      <div class="card-head">
+        <div><h3>Units</h3><p class="small muted mb-0">{% if enrollment.can_study %}Open a unit to study, then tick it off when you're done.{% else %}Units unlock once an administrator activates your enrolment.{% endif %}</p></div>
+        <span class="count-pill">{{ enrollment.progress_percent }}%</span>
+      </div>
+      <div class="progress mb-2"><span style="width:{{ enrollment.progress_percent }}%"></span></div>
+      {% for unit, done in units %}
+      <div class="unit-check{% if done %} done{% endif %}">
+        <form method="post" action="{% url 'learning:toggle_unit' enrollment.pk unit.pk %}">
+          {% csrf_token %}
+          <button class="tick" type="submit" title="{% if done %}Mark as not done{% else %}Mark as complete{% endif %}" {% if not enrollment.can_study or enrollment.has_certificate %}disabled{% endif %}>{% include "partials/icon.html" with name="check" sw="3" %}</button>
+        </form>
+        <div class="grow">
+          <h4>{% if enrollment.can_study %}<a href="{% url 'learning:unit' enrollment.pk unit.pk %}">{{ unit.order|stringformat:"02d" }}. {{ unit.title }}</a>{% else %}{{ unit.order|stringformat:"02d" }}. {{ unit.title }}{% endif %}</h4>
+          <p>{{ unit.summary }}</p>
+        </div>
+        <span class="tag">{{ unit.hours }}h</span>
+      </div>
+      {% empty %}
+      <p class="muted">Units for this programme are being prepared.</p>
+      {% endfor %}
+    </div>
+
+    <aside class="stack">
+      {% if enrollment.has_certificate %}
+        {% if enrollment.certificate.is_revoked %}
+        <div class="callout warn">Your certificate {{ enrollment.certificate.certificate_id }} has been revoked. Please contact admissions.</div>
+        {% else %}
+        <div class="card" style="border-color:#a7f3d0;background:var(--ok-soft)">
+          <div class="feature-icon" style="background:#fff;color:var(--ok)">{% include "partials/icon.html" with name="award" %}</div>
+          <h3>Certificate issued</h3>
+          <p class="small mb-2">Congratulations! Your certificate ID is <strong class="mono">{{ enrollment.certificate.certificate_id }}</strong>.</p>
+          <a class="btn btn-sm btn-success" href="{{ enrollment.certificate.get_absolute_url }}">View &amp; print certificate</a>
+        </div>
+        {% endif %}
+      {% elif enrollment.status == "completed" %}
+        <div class="callout ok"><strong>All units complete.</strong> {% if enrollment.is_paid %}An instructor will verify your work and issue your certificate.{% else %}Your certificate will be issued once your tuition payment is confirmed.{% endif %}</div>
+      {% elif enrollment.status == "pending" %}
+        <div class="callout warn"><strong>Awaiting approval.</strong> An administrator will review your enrolment shortly.</div>
+      {% elif enrollment.status == "rejected" or enrollment.status == "cancelled" %}
+        <div class="callout warn"><strong>This enrolment is {{ enrollment.get_status_display|lower }}.</strong>{% if enrollment.admin_note %} {{ enrollment.admin_note }}{% endif %}</div>
+      {% endif %}
+
+      <div class="card" id="payment">
+        <h3 class="mb-2">Tuition &amp; payment</h3>
+        <dl class="kv">
+          <dt>Amount</dt><dd class="mono">{{ enrollment.amount_due|money }}</dd>
+          <dt>Status</dt><dd><span class="badge {{ enrollment.payment_status|status_class }}">{{ enrollment.get_payment_status_display }}</span></dd>
+          {% if enrollment.payment_reference %}<dt>Reference</dt><dd class="mono">{{ enrollment.payment_reference }}</dd>{% endif %}
+          {% if enrollment.organisation %}<dt>Sponsor</dt><dd>{{ enrollment.organisation.name }}</dd>{% endif %}
+        </dl>
+        {% if enrollment.admin_note and enrollment.payment_status == "unpaid" and enrollment.payment_reference %}<div class="callout warn mt-2 small">{{ enrollment.admin_note }}</div>{% endif %}
+        {% if payment_form and not enrollment.organisation %}
+          {% if enrollment.payment_status == "submitted" %}
+            <p class="small muted mt-2 mb-0">We received your code and will confirm it shortly. You can correct it below if needed.</p>
+          {% else %}
+            <div class="callout mt-2 small">
+              {% if site.mpesa_paybill %}Pay <strong>{{ enrollment.amount_due|money }}</strong> via M-PESA Paybill / Till <strong class="mono">{{ site.mpesa_paybill }}</strong>. {{ site.mpesa_account_hint }} <span class="mono">({{ enrollment.student.student_profile.student_id }})</span>{% else %}Pay <strong>{{ enrollment.amount_due|money }}</strong> via M-PESA using the details shared by admissions, then enter the code below.{% endif %}
+            </div>
+          {% endif %}
+          <form method="post" action="{% url 'learning:submit_payment' enrollment.pk %}" class="stack mt-2" novalidate>
+            {% csrf_token %}
+            {% include "partials/field.html" with field=payment_form.payment_reference %}
+            {% include "partials/field.html" with field=payment_form.payment_phone %}
+            <button class="btn btn-sm btn-primary btn-block" type="submit">{% if enrollment.payment_status == "submitted" %}Update payment code{% else %}Submit payment code{% endif %}</button>
+          </form>
+        {% elif enrollment.organisation and not enrollment.is_paid %}
+          <p class="small muted mt-2 mb-0">Tuition for this programme is handled by {{ enrollment.organisation.name }}.</p>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h3 class="mb-2">Details</h3>
+        <dl class="kv">
+          <dt>Requested</dt><dd>{{ enrollment.created_at|date:"j M Y" }}</dd>
+          {% if enrollment.approved_at %}<dt>Activated</dt><dd>{{ enrollment.approved_at|date:"j M Y" }}</dd>{% endif %}
+          {% if enrollment.completed_at %}<dt>Completed</dt><dd>{{ enrollment.completed_at|date:"j M Y" }}</dd>{% endif %}
+          <dt>Duration</dt><dd>{{ enrollment.service.duration_display }}</dd>
+          <dt>Study time</dt><dd>{{ enrollment.service.total_hours }} hours</dd>
+        </dl>
+        {% if enrollment.status == "pending" and enrollment.payment_status != "confirmed" %}
+        <form method="post" action="{% url 'learning:cancel' enrollment.pk %}" class="mt-2">
+          {% csrf_token %}
+          <button class="btn btn-sm btn-danger btn-block" type="submit" data-confirm="Withdraw this enrolment request?">Withdraw request</button>
+        </form>
+        {% endif %}
+      </div>
+    </aside>
+  </div>
+</div>
+{% endblock %}

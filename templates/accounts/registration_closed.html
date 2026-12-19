@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Registration closed · {{ site.site_name }}{% endblock %}
+{% block content %}
+<section class="section bg-soft">
+  <div class="container status-hero">
+    <div class="status-icon warn">{% include "partials/icon.html" with name="hourglass" %}</div>
+    <h1 style="font-size:2rem">Registration is currently closed</h1>
+    <p class="muted">New student registrations are paused while we prepare the next cohort. Leave us a message and we'll let you know when admissions reopen.</p>
+    <div class="flex" style="justify-content:center"><a class="btn btn-dark" href="{% url 'core:contact' %}">Contact admissions</a><a class="btn btn-outline" href="{% url 'services:list' %}">Browse programmes</a></div>
+  </div>
+</section>
+{% endblock %}

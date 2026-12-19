@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}Corporate Training · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="hero" style="padding-bottom:56px">
+  <div class="container hero-grid">
+    <div>
+      <span class="eyebrow">Corporate &amp; Institutional Training</span>
+      <h1 style="font-size:clamp(2rem,4.2vw,3rem)">Equip Your Workforce for Practical AI Adoption</h1>
+      <p class="lead">Custom training tracks for banks, SACCOs, schools, NGOs, and SMEs across East and Pan-Africa. Deliver on-site workshops or enrol staff directly via the Employee Training Portal.</p>
+      <a class="btn btn-dark" href="{% url 'organisations:portal' %}">Register Organisation in Employee Portal {% include "partials/icon.html" with name="arrow-right" %}</a>
+    </div>
+    <div class="visual" style="aspect-ratio:16/12">{% include "partials/hero_art.html" with seed="c" %}</div>
+  </div>
+</section>
+
+<section class="section bg-soft border-y">
+  <div class="container grid grid-sidebar" style="grid-template-columns:minmax(0,1fr) 460px;gap:48px">
+    <div>
+      <h2>Department-Focused Training Packages</h2>
+      <div class="stack mt-3">
+        {% for pkg in packages %}
+        <div class="card">
+          <div class="flex between" style="align-items:flex-start">
+            <h3 class="mb-1">{{ forloop.counter|stringformat:"02d" }}. {{ pkg.title }}</h3>
+            {% if pkg.fee %}<span class="tag">From {{ pkg.fee|money }}</span>{% endif %}
+          </div>
+          <p class="muted mb-0">{{ pkg.description|default:pkg.short_description }}</p>
+          {% if pkg.duration_label or pkg.duration_weeks %}<p class="tiny mono mt-1 mb-0" style="color:var(--accent-dark)">{{ pkg.duration_display }} · {{ pkg.delivery_display }}</p>{% endif %}
+        </div>
+        {% empty %}
+        <div class="card"><p class="muted mb-0">Tell us about your team and we'll design a package around your goals.</p></div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <form method="post" class="form-card" novalidate>
+      {% csrf_token %}
+      <h2 class="mb-1">Request a Corporate Training Proposal</h2>
+      <p class="muted small mb-3">Tell us your team size and department goals. Our team responds within 1 business day.</p>
+      {% include "partials/form_errors.html" %}
+      <div class="form-grid">
+        {% include "partials/field.html" with field=form.full_name %}
+        {% include "partials/field.html" with field=form.organisation %}
+        {% include "partials/field.html" with field=form.email %}
+        {% include "partials/field.html" with field=form.phone %}
+        {% include "partials/field.html" with field=form.scope full=True %}
+      </div>
+      <button class="btn btn-dark btn-block mt-3" type="submit">Submit Corporate Inquiry</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

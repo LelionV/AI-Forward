@@ -1,0 +1,64 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Students{% endblock %}
+{% block crumbs %}<strong>Students</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>Students</h1><p>Review new registrations, approve or reject accounts, and manage learners.</p></div>
+  <a class="btn btn-sm btn-outline" href="{% querystring export='csv' page=None %}">{% include "partials/icon.html" with name="download" %} Export CSV</a>
+</div>
+
+<div class="chip-tabs">
+  <a href="{% querystring status=None page=None %}" class="{% if not status %}active{% endif %}">All</a>
+  {% for value, label in statuses %}<a href="{% querystring status=value page=None %}" class="{% if status == value %}active{% endif %}">{{ label }}{% if value == "pending" and nav_counts.students %}<span class="n">{{ nav_counts.students }}</span>{% endif %}</a>{% endfor %}
+</div>
+
+<form class="filters" method="get">
+  {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Name, email, phone, Student ID, city">
+  <select name="kind" onchange="this.form.submit()">
+    <option value="">All learners</option>
+    <option value="individual" {% if kind == "individual" %}selected{% endif %}>Individual students</option>
+    <option value="employee" {% if kind == "employee" %}selected{% endif %}>Corporate employees</option>
+  </select>
+  <button class="btn btn-sm btn-dark" type="submit">Search</button>
+  {% if q or kind %}<a class="small" href="{% url 'portal:students' %}{% if status %}?status={{ status }}{% endif %}">Clear</a>{% endif %}
+</form>
+
+<form method="post" action="{% url 'portal:students_bulk' %}" id="bulk-form">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+</form>
+<div class="panel">
+  <div class="bulk-bar">
+    <span><strong data-selected-count>0</strong> selected</span>
+    <button class="btn btn-xs btn-success" name="action" value="approve" type="submit" form="bulk-form">Approve selected</button>
+    <button class="btn btn-xs btn-danger" name="action" value="reject" type="submit" form="bulk-form" data-confirm="Reject the selected registrations?">Reject selected</button>
+    <span class="muted tiny" style="margin-left:auto">{{ page.paginator.count }} result{{ page.paginator.count|pluralize }}</span>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th style="width:36px"><input type="checkbox" data-select-all aria-label="Select all"></th><th>Student</th><th>Student ID</th><th>Background</th><th>Location</th><th>Enrolments</th><th>Status</th><th>Registered</th><th></th></tr></thead>
+      <tbody>
+      {% for p in page %}
+      <tr>
+        <td><input type="checkbox" name="ids" value="{{ p.pk }}" form="bulk-form" aria-label="Select {{ p.user.full_name }}"></td>
+        <td class="who"><a href="{% url 'portal:student_detail' p.pk %}"><strong>{{ p.user.full_name }}</strong></a><span>{{ p.user.email }}{% if p.user.phone %} · {{ p.user.phone }}{% endif %}</span></td>
+        <td class="mono small">{{ p.student_id }}</td>
+        <td class="small">{{ p.get_background_display }}</td>
+        <td class="small">{{ p.city|default:"—" }}, {{ p.country }}</td>
+        <td class="mono">{{ p.enrol_count }}</td>
+        <td><span class="badge {{ p.status|status_class }}">{{ p.get_status_display }}</span></td>
+        <td class="small muted">{{ p.created_at|date:"j M Y" }}</td>
+        <td class="actions">{% include "portal/_student_actions.html" %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="9"><div class="empty">{% include "partials/icon.html" with name="users" %}<h3>No students found</h3><p>Try a different search or filter.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "partials/pagination.html" %}
+{% endblock %}

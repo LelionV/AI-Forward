@@ -1,0 +1,52 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Inbox{% endblock %}
+{% block crumbs %}<strong>Inbox</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title"><div><h1>Inbox</h1><p>Messages from the Contact page and corporate training inquiries.</p></div></div>
+<div class="chip-tabs">
+  <a href="?tab=messages" class="{% if tab == 'messages' %}active{% endif %}">Contact messages{% if unread %}<span class="n">{{ unread }} new</span>{% endif %}</a>
+  <a href="?tab=inquiries" class="{% if tab == 'inquiries' %}active{% endif %}">Corporate inquiries{% if new_inquiries %}<span class="n">{{ new_inquiries }} new</span>{% endif %}</a>
+</div>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+    {% if tab == "messages" %}
+      <thead><tr><th></th><th>From</th><th>Subject</th><th>Received</th><th></th></tr></thead>
+      <tbody>
+      {% for m in page %}
+      <tr{% if not m.is_read %} style="font-weight:600"{% endif %}>
+        <td style="width:20px">{% if not m.is_read %}<span class="badge warn plain" style="padding:2px 6px">New</span>{% endif %}</td>
+        <td class="who"><strong>{{ m.name }}</strong><span>{{ m.email }}</span></td>
+        <td><a href="{% url 'portal:message_detail' m.pk %}" style="color:var(--ink)">{{ m.subject }}</a><div class="tiny muted" style="font-weight:400">{{ m.message|truncatechars:90 }}</div></td>
+        <td class="small muted" style="font-weight:400">{{ m.created_at|date:"j M, H:i" }}</td>
+        <td class="actions"><a class="btn btn-xs btn-outline" href="{% url 'portal:message_detail' m.pk %}">Open</a></td>
+      </tr>
+      {% empty %}<tr><td colspan="5"><div class="empty">{% include "partials/icon.html" with name="inbox" %}<h3>No messages</h3></div></td></tr>{% endfor %}
+      </tbody>
+    {% else %}
+      <thead><tr><th>Organisation</th><th>Contact</th><th>Scope</th><th>Received</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for i in page %}
+      <tr>
+        <td class="who"><strong>{{ i.organisation }}</strong></td>
+        <td class="who"><strong style="font-weight:500">{{ i.full_name }}</strong><span><a href="mailto:{{ i.email }}">{{ i.email }}</a> · {{ i.phone }}</span></td>
+        <td class="small" style="max-width:360px">{{ i.scope|linebreaksbr }}</td>
+        <td class="small muted">{{ i.created_at|date:"j M, H:i" }}</td>
+        <td>
+          <form method="post" action="{% url 'portal:inquiry_status' i.pk %}" class="inline-form">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <select name="status" onchange="this.form.submit()" aria-label="Status">{% for v, l in inquiry_statuses %}<option value="{{ v }}" {% if i.status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+            <noscript><button class="btn btn-xs btn-outline" type="submit">Save</button></noscript>
+          </form>
+        </td>
+      </tr>
+      {% empty %}<tr><td colspan="5"><div class="empty">{% include "partials/icon.html" with name="briefcase" %}<h3>No corporate inquiries</h3></div></td></tr>{% endfor %}
+      </tbody>
+    {% endif %}
+    </table>
+  </div>
+</div>
+{% include "partials/pagination.html" %}
+{% endblock %}

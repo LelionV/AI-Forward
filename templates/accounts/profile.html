@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}Profile · {{ site.site_name }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:48px">
+  <div class="container container-narrow">
+    <div class="flex mb-3">
+      <span class="avatar avatar-lg">{{ user.full_name|initials }}</span>
+      <div><h1 style="font-size:1.8rem;margin:0">{{ user.full_name }}</h1>
+        <span class="muted small">{{ user.email }}{% if student_profile %} · <span class="mono">{{ student_profile.student_id }}</span> · <span class="badge {{ student_profile.status|status_class }}">{{ student_profile.get_status_display }}</span>{% endif %}</span></div>
+    </div>
+    <form method="post" class="form-card" novalidate>
+      {% csrf_token %}
+      <h2>Account</h2>
+      <div class="form-grid">
+        {% for field in account_form %}{% include "partials/field.html" %}{% endfor %}
+        <div class="field"><label>Email Address</label><input type="email" value="{{ user.email }}" disabled><div class="help">Contact admissions to change your sign-in email.</div></div>
+      </div>
+      {% if profile_form %}
+      <h2 class="mt-4">Learner profile</h2>
+      <div class="form-grid">
+        {% for field in profile_form %}{% include "partials/field.html" with full=forloop.last %}{% endfor %}
+      </div>
+      {% endif %}
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">Save changes</button>
+        <a class="btn btn-outline" href="{% url 'accounts:password_change' %}">Change password</a>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

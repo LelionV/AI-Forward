@@ -1,0 +1,37 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}Organisations{% endblock %}
+{% block crumbs %}<strong>Organisations</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title"><div><h1>Organisations</h1><p>Companies and institutions using the Employee Training Portal.</p></div></div>
+<div class="chip-tabs">
+  <a href="?" class="{% if not status %}active{% endif %}">All</a>
+  {% for v, l in statuses %}<a href="?status={{ v }}" class="{% if status == v %}active{% endif %}">{{ l }}</a>{% endfor %}
+</div>
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Organisation</th><th>Industry</th><th>Coordinator</th><th>Employees</th><th>Enrolments</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for o in organisations %}
+      <tr>
+        <td class="who"><a href="{% url 'portal:organisation_detail' o.pk %}"><strong>{{ o.name }}</strong></a><span>{{ o.country }} · since {{ o.created_at|date:"M Y" }}</span></td>
+        <td class="small">{{ o.get_industry_display }}</td>
+        <td class="who"><strong style="font-weight:500">{{ o.coordinator.full_name }}</strong><span>{{ o.coordinator.email }}</span></td>
+        <td class="mono">{{ o.employee_total }}</td>
+        <td class="mono">{{ o.enrol_total }}</td>
+        <td><span class="badge {{ o.status|status_class }}">{{ o.get_status_display }}</span></td>
+        <td class="actions">
+          {% if o.status != "approved" %}<form method="post" action="{% url 'portal:organisation_action' o.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn btn-xs btn-success" name="action" value="approve" type="submit">Approve</button></form>{% endif %}
+          <a class="btn btn-xs btn-outline" href="{% url 'portal:organisation_detail' o.pk %}">Open</a>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7"><div class="empty">{% include "partials/icon.html" with name="building" %}<h3>No organisations yet</h3><p>They appear here when a company registers through the Employee Portal.</p></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

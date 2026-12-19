@@ -1,0 +1,15 @@
+{% load site_tags %}{% with wt=field|field_type %}
+<div class="field{% if field.errors %} has-error{% endif %}{% if full %} full{% endif %}">
+  {% if wt == "CheckboxInput" %}
+    <label class="check">{{ field }} <span>{{ field.label }}{% if field.help_text %}<small class="muted" style="display:block;font-size:.76rem">{{ field.help_text }}</small>{% endif %}</span></label>
+  {% elif wt == "RadioSelect" %}
+    <span class="field-label">{{ field.label }}</span>
+    <div class="radio-cards">{% for radio in field %}<label>{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}</div>
+  {% else %}
+    <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required and wt != "ClearableFileInput" %} <span class="muted" style="font-weight:400">(optional)</span>{% endif %}</label>
+    {{ field }}
+    {% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
+  {% endif %}
+  {% if field.errors %}<ul class="errors">{% for e in field.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endwith %}

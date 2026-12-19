@@ -1,0 +1,59 @@
+{% extends "portal/base_portal.html" %}
+{% load site_tags %}
+{% block page_title %}{{ organisation.name }}{% endblock %}
+{% block crumbs %}<a href="{% url 'portal:organisations' %}">Organisations</a> / <strong>{{ organisation.name }}</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>{{ organisation.name }}</h1><p>{{ organisation.get_industry_display }} · {{ organisation.country }} · <span class="badge {{ organisation.status|status_class }}">{{ organisation.get_status_display }}</span></p></div>
+</div>
+
+<div class="grid grid-sidebar" style="grid-template-columns:minmax(0,1fr) 340px">
+  <div class="stack">
+    <div class="panel">
+      <div class="panel-head"><h3>Enrolments</h3><span class="tiny muted">{{ enrollments|length }}</span></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Employee</th><th>Service</th><th>Status</th><th>Payment</th><th>Progress</th><th></th></tr></thead>
+          <tbody>
+          {% for e in enrollments %}
+          <tr>
+            <td class="who"><strong>{{ e.student.full_name }}</strong><span>{{ e.student.email }}</span></td>
+            <td><span class="tag">{{ e.service.code }}</span></td>
+            <td><span class="badge {{ e.status|status_class }}">{{ e.get_status_display }}</span></td>
+            <td><span class="badge {{ e.payment_status|status_class }}">{{ e.get_payment_status_display }}</span></td>
+            <td style="min-width:120px"><div class="progress-row"><div class="progress"><span style="width:{{ e.progress_percent }}%"></span></div><span class="pct">{{ e.progress_percent }}%</span></div></td>
+            <td class="actions">{% include "portal/_enrollment_actions.html" %}</td>
+          </tr>
+          {% empty %}<tr><td colspan="6" class="muted small" style="padding:24px">No enrolments yet.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>Employees</h3><span class="tiny muted">{{ employees|length }}</span></div>
+      {% for emp in employees %}
+      <a class="list-row" href="{% url 'portal:student_detail' emp.user.student_profile.pk %}" style="color:inherit">
+        <span class="avatar">{{ emp.user.full_name|initials }}</span>
+        <div class="who"><strong>{{ emp.user.full_name }}</strong><span>{{ emp.job_title|default:"—" }}{% if emp.department %} · {{ emp.department }}{% endif %}</span></div>
+        {% if not emp.user.is_active %}<span class="badge muted">Deactivated</span>{% endif %}
+      </a>
+      {% empty %}<div class="panel-body muted small">No employees added yet.</div>{% endfor %}
+    </div>
+  </div>
+
+  <aside class="stack">
+    <div class="panel"><div class="panel-head"><h3>Coordinator</h3></div><div class="panel-body">
+      <dl class="kv"><dt>Name</dt><dd>{{ organisation.coordinator.full_name }}</dd><dt>Email</dt><dd><a href="mailto:{{ organisation.coordinator.email }}">{{ organisation.coordinator.email }}</a></dd><dt>Phone</dt><dd>{{ organisation.phone|default:"—" }}</dd><dt>Registered</dt><dd>{{ organisation.created_at|date:"j M Y" }}</dd></dl>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>Review</h3></div><div class="panel-body">
+      <form method="post" action="{% url 'portal:organisation_action' organisation.pk %}" class="stack">
+        {% csrf_token %}
+        <div class="field"><label for="note">Note (optional)</label><textarea id="note" name="note" rows="3">{{ organisation.review_note }}</textarea></div>
+        {% if organisation.status != "approved" %}<button class="btn btn-success btn-block" name="action" value="approve" type="submit">Approve organisation</button>{% endif %}
+        {% if organisation.status != "rejected" %}<button class="btn btn-danger btn-block" name="action" value="reject" type="submit" data-confirm="Reject this organisation?">Reject</button>{% endif %}
+      </form>
+    </div></div>
+  </aside>
+</div>
+{% endblock %}

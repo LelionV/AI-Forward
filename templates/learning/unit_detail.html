@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% load site_tags %}
+{% block title %}{{ unit.title }} · {{ enrollment.service.title }}{% endblock %}
+
+{% block content %}
+<section class="section bg-soft" style="padding-top:40px">
+  <div class="container container-narrow">
+    <a class="small" href="{{ enrollment.get_absolute_url }}">← {{ enrollment.service.title|nice_title }}</a>
+    <article class="card card-lg mt-2">
+      <span class="eyebrow mono" style="font-size:.78rem">Unit {{ unit.order|stringformat:"02d" }} · {{ unit.hours }} hour{{ unit.hours|pluralize }}</span>
+      <h1 style="font-size:2rem">{{ unit.title }}</h1>
+      <p class="lead" style="font-size:1.08rem">{{ unit.summary }}</p>
+
+      {% if unit.learning_outcomes %}
+      <div class="callout mt-3">
+        <strong>By the end of this unit you will be able to:</strong>
+        <ul style="margin:8px 0 0;padding-left:20px">{% for o in unit.learning_outcomes|split_outcomes %}<li>{{ o }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      <div class="prose mt-3">
+        {% if unit.content %}
+          {% for para in unit.content|paragraphs %}<p>{{ para|linebreaksbr }}</p>{% endfor %}
+        {% else %}
+          <p class="muted">Study notes for this unit will be shared by your instructor in class{% if enrollment.mode == "online" %} and posted here{% endif %}.</p>
+        {% endif %}
+      </div>
+      {% if unit.resource_url %}<a class="btn btn-outline btn-sm" href="{{ unit.resource_url }}" target="_blank" rel="noopener">Open learning resource {% include "partials/icon.html" with name="external" %}</a>{% endif %}
+
+      <hr>
+      <div class="flex between">
+        <form method="post" action="{% url 'learning:toggle_unit' enrollment.pk unit.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.path }}">
+          {% if is_done %}
+            <button class="btn btn-outline btn-sm" type="submit" {% if enrollment.has_certificate %}disabled{% endif %}>{% include "partials/icon.html" with name="check" %} Completed · undo</button>
+          {% else %}
+            <button class="btn btn-success btn-sm" type="submit">{% include "partials/icon.html" with name="check" %} Mark unit as complete</button>
+          {% endif %}
+        </form>
+        <div class="flex">
+          {% if previous %}<a class="btn btn-sm btn-outline" href="{% url 'learning:unit' enrollment.pk previous.pk %}">← Previous</a>{% endif %}
+          {% if next %}<a class="btn btn-sm btn-dark" href="{% url 'learning:unit' enrollment.pk next.pk %}">Next unit →</a>{% endif %}
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+{% endblock %}

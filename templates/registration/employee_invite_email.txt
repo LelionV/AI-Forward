@@ -1,0 +1,9 @@
+{% autoescape off %}Hello {{ user.get_short_name }},
+
+{{ organisation.name }} has enrolled you in AI training through the Employee Training Portal.
+
+Set your password and sign in here:
+{{ protocol }}://{{ domain }}{% url 'accounts:password_reset_confirm' uidb64=uid token=token %}
+
+Your sign-in email is {{ user.email }}. Once signed in, your dashboard shows your programmes, study units and progress.
+{% endautoescape %}
