@@ -352,6 +352,7 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 
 /* ---------- Leadership / steps ---------- */
 .person { border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; background: #fff; }
+.person .photo { display: flex; align-items: center; justify-content: center; width: 120px; height: 120px; margin-bottom: 18px; border-radius: 50%; object-fit: cover; background: var(--soft); border: 1px solid var(--line); color: var(--muted); font-size: 1.8rem; font-weight: 600; }
 .person .role { font-size: .8rem; color: var(--accent-dark); font-weight: 500; }
 .person h3 { margin: 8px 0 10px; }
 .person p { font-size: .95rem; font-weight: 300; }

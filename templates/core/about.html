@@ -27,27 +27,20 @@
       </div>
     </div>
 
-    {% if site.founder_name or site.ceo_name %}
+    {% if leaders %}
     <hr style="margin:72px 0 56px">
     <span class="eyebrow">Executive Leadership</span>
     <h2>Guided by Builders &amp; Educators</h2>
     <div class="grid grid-2 mt-3">
-      {% if site.founder_name %}
+      {% for leader in leaders %}
       <div class="person">
-        <span class="role">Founder</span>
-        <h3>{{ site.founder_name }}</h3>
-        <p>{{ site.founder_bio }}</p>
-        <span class="meta">Contact: {{ site.contact_email }}</span>
+        {% if leader.photo %}<img class="photo" src="{{ leader.photo.url }}" alt="{{ leader.name }}">{% else %}<span class="photo" aria-hidden="true">{{ leader.initials }}</span>{% endif %}
+        <span class="role">{{ leader.role }}</span>
+        <h3>{{ leader.name }}</h3>
+        {% if leader.bio %}<p>{{ leader.bio }}</p>{% endif %}
+        {% if leader.contact %}<span class="meta">{{ leader.contact }}</span>{% endif %}
       </div>
-      {% endif %}
-      {% if site.ceo_name %}
-      <div class="person">
-        <span class="role">Chief Executive Officer</span>
-        <h3>{{ site.ceo_name }}</h3>
-        <p>{{ site.ceo_bio }}</p>
-        <span class="meta">Domain: {{ site.website }}</span>
-      </div>
-      {% endif %}
+      {% endfor %}
     </div>
     {% endif %}
 

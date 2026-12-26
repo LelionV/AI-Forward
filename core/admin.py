@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import FAQ, Announcement, ContactMessage, CorporateInquiry, SiteSettings
+from .models import FAQ, Announcement, ContactMessage, CorporateInquiry, LeadershipMember, SiteSettings
 
 
 @admin.register(SiteSettings)
@@ -36,3 +36,9 @@ class CorporateInquiryAdmin(admin.ModelAdmin):
     list_display = ("organisation", "full_name", "email", "phone", "status", "created_at")
     list_filter = ("status",)
     search_fields = ("organisation", "full_name", "email")
+
+
+@admin.register(LeadershipMember)
+class LeadershipMemberAdmin(admin.ModelAdmin):
+    list_display = ("name", "role", "order", "is_active")
+    list_editable = ("role", "order", "is_active")

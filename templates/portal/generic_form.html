@@ -4,7 +4,7 @@
 
 {% block portal_content %}
 <div class="page-title"><div><h1>{% if object %}Edit {{ title|lower }}{% else %}New {{ title|lower }}{% endif %}</h1><p>{{ help_text }}</p></div></div>
-<form method="post" class="panel" style="max-width:760px" novalidate>
+<form method="post" enctype="multipart/form-data" class="panel" style="max-width:760px" novalidate>
   {% csrf_token %}
   <div class="panel-body">
     {% include "partials/form_errors.html" %}

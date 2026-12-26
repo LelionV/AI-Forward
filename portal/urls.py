@@ -1,7 +1,7 @@
 from django import forms
 from django.urls import path
 
-from core.models import FAQ, Announcement
+from core.models import FAQ, Announcement, LeadershipMember
 from services.models import ServiceCategory
 
 from . import views
@@ -73,4 +73,11 @@ urlpatterns += crud_urls(
     columns=[("Title", "title"), ("Audience", "audience"), ("Published", "is_published"), ("Created", "created_at")],
     title="Announcement", plural="Announcements", help_text="Notices shown on learner dashboards.",
     widgets={"body": forms.Textarea(attrs={"rows": 5})},
+)
+urlpatterns += crud_urls(
+    "leadership", LeadershipMember,
+    fields=["name", "role", "photo", "bio", "contact", "order", "is_active", "show_in_footer", "signs_certificates"],
+    columns=[("Name", "name"), ("Role", "role"), ("Order", "order"), ("On website", "is_active")],
+    title="Leader", plural="Leadership", help_text="People, roles and photos shown on the About page.",
+    widgets={"bio": forms.Textarea(attrs={"rows": 4})},
 )

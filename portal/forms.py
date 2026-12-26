@@ -13,8 +13,6 @@ class SiteSettingsForm(forms.ModelForm):
             "about_intro": forms.Textarea(attrs={"rows": 3}),
             "mission": forms.Textarea(attrs={"rows": 2}),
             "vision": forms.Textarea(attrs={"rows": 2}),
-            "founder_bio": forms.Textarea(attrs={"rows": 3}),
-            "ceo_bio": forms.Textarea(attrs={"rows": 3}),
             "privacy_policy": forms.Textarea(attrs={"rows": 8, "placeholder": "Separate paragraphs with a blank line."}),
             "terms_and_conditions": forms.Textarea(attrs={"rows": 8, "placeholder": "Separate paragraphs with a blank line."}),
         }
@@ -22,7 +20,7 @@ class SiteSettingsForm(forms.ModelForm):
     SECTIONS = [
         ("Branding", ["site_name", "tagline", "short_description"]),
         ("Home page", ["hero_eyebrow", "hero_title", "hero_subtitle", "hero_image"]),
-        ("About page", ["about_intro", "mission", "vision", "about_image", "founder_name", "founder_bio", "ceo_name", "ceo_bio"]),
+        ("About page", ["about_intro", "mission", "vision", "about_image"]),
         ("Contact details", ["contact_email", "contact_phone", "website", "location"]),
         ("Payments", ["mpesa_paybill", "mpesa_account_hint"]),
         ("Registration", ["registration_open", "auto_approve_students"]),

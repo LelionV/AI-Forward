@@ -1,4 +1,4 @@
-from .models import SiteSettings
+from .models import LeadershipMember, SiteSettings
 
 
 def site(request):
@@ -10,6 +10,7 @@ def site(request):
 
     return {
         "site": SiteSettings.load(),
+        "leaders": LeadershipMember.objects.filter(is_active=True),
         "footer_services": Service.objects.on_programmes_page().only("title", "slug", "code")[:6],
         # Daraja C2B: payments to the Paybill are confirmed automatically when enabled
         "mpesa_auto": mpesa["ENABLED"],

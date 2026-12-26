@@ -1,7 +1,9 @@
 """End-to-end tests for the main journeys and a render check of every page."""
 import re
+import tempfile
 
 from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -348,3 +350,19 @@ class RenderEveryPageTests(SeededTestCase):
         ])
         csv = self.client.get(reverse("portal:students") + "?export=csv")
         self.assertEqual(csv["Content-Type"], "text/csv")
+
+
+class LeadershipTests(SeededTestCase):
+    def test_admin_can_add_a_leader_with_any_role_and_photo(self):
+        self.client.force_login(self.admin)
+        gif = (b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00"
+               b",\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            response = self.client.post(reverse("portal:leadership_create"), {
+                "name": "Jane Wanjiku", "role": "Chief Operating Officer", "order": 3, "is_active": "on",
+                "photo": SimpleUploadedFile("jane.gif", gif, content_type="image/gif"),
+            })
+            self.assertRedirects(response, reverse("portal:leadership_list"))
+            about = self.client.get(reverse("core:about"))
+        self.assertContains(about, "Chief Operating Officer")
+        self.assertContains(about, "leadership/jane")

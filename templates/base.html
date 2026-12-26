@@ -67,8 +67,7 @@
         <div class="f-meta">
           {% if site.website %}<span>Website: {{ site.website }}</span>{% endif %}
           {% if site.contact_email %}<span>Email: {{ site.contact_email }}</span>{% endif %}
-          {% if site.founder_name %}<span>Founder: {{ site.founder_name }}</span>{% endif %}
-          {% if site.ceo_name %}<span>CEO: {{ site.ceo_name }}</span>{% endif %}
+          {% for leader in leaders %}{% if leader.show_in_footer %}<span>{{ leader.role }}: {{ leader.name }}</span>{% endif %}{% endfor %}
         </div>
       </div>
       <div>

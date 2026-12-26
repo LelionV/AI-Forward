@@ -38,18 +38,6 @@ class SiteSettings(models.Model):
         default="To become a recognised African AI education brand empowering learners and institutions from "
         "secondary school through executive leadership."
     )
-    founder_name = models.CharField(max_length=120, blank=True, default="Sakimba Sironka")
-    founder_bio = models.TextField(
-        blank=True,
-        default="Founder of AI Forward Africa, driving curriculum design, grassroots access for Kenyan and African "
-        "students, and institutional partnerships across schools, universities, and businesses.",
-    )
-    ceo_name = models.CharField(max_length=120, blank=True, default="Novil Dan Omondi")
-    ceo_bio = models.TextField(
-        blank=True,
-        default="Chief Executive Officer leading operational growth, enterprise training delivery, strategic "
-        "collaborations, and continental expansion of AI Forward Africa's certification standards.",
-    )
 
     # Contact
     contact_email = models.EmailField(default="sironkasakimba@gmail.com")
@@ -170,3 +158,29 @@ class CorporateInquiry(models.Model):
 
     def __str__(self):
         return f"{self.organisation} — {self.full_name}"
+
+
+class LeadershipMember(models.Model):
+    """A person shown under Leadership. The role is free text, so any title works."""
+
+    name = models.CharField(max_length=120)
+    role = models.CharField(max_length=120, help_text="Type any title, e.g. COO or Head of Training.")
+    bio = models.TextField(blank=True)
+    photo = models.ImageField(upload_to="leadership/", blank=True, help_text="A square photo works best.")
+    contact = models.CharField("Contact line", max_length=160, blank=True, help_text="Shown below the bio.")
+    order = models.PositiveIntegerField(default=0, help_text="Lower numbers appear first.")
+    is_active = models.BooleanField("Show on website", default=True)
+    show_in_footer = models.BooleanField(default=False)
+    signs_certificates = models.BooleanField(
+        default=False, help_text="Name and role appear on certificates. If several are ticked, the first is used."
+    )
+
+    class Meta:
+        ordering = ["order", "id"]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def initials(self):
+        return "".join(word[0] for word in self.name.split()[:2]).upper()

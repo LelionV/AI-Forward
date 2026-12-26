@@ -20,7 +20,7 @@
         <span class="cert-programme">{{ certificate.service.title }}</span>
         {% if total_hours %}comprising {{ total_hours }} hours of structured learning{% endif %}{% if certificate.grade %}, awarded with <strong>{{ certificate.grade }}</strong>{% endif %}.</p>
       <div class="cert-foot">
-        <div class="sig"><strong>{{ site.founder_name|default:"Programme Director" }}</strong>Founder</div>
+        <div class="sig"><strong>{{ signer.name|default:"Programme Director" }}</strong>{{ signer.role|default:site.site_name }}</div>
         <div class="seal">{{ site.tagline }}</div>
         <div class="sig"><strong>{{ certificate.issued_at|date:"j F Y" }}</strong>Date of issue</div>
       </div>

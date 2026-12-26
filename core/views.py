@@ -8,7 +8,7 @@ from services.models import Service, Unit
 
 from . import notifications
 from .forms import ContactForm, CorporateInquiryForm
-from .models import FAQ, SiteSettings
+from .models import FAQ, LeadershipMember, SiteSettings
 
 
 def home(request):
@@ -87,7 +87,10 @@ def certificate_detail(request, certificate_id):
         certificate_id__iexact=certificate_id,
     )
     total_hours = certificate.service.units.aggregate(t=Sum("hours"))["t"] or 0
-    return render(request, "core/certificate_detail.html", {"certificate": certificate, "total_hours": total_hours})
+    signer = LeadershipMember.objects.filter(is_active=True, signs_certificates=True).first()
+    return render(request, "core/certificate_detail.html", {
+        "certificate": certificate, "total_hours": total_hours, "signer": signer,
+    })
 
 
 def error_404(request, exception):

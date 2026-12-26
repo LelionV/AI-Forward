@@ -25,6 +25,7 @@
     <a class="nav{% if section == 'inbox' %} active{% endif %}" href="{% url 'portal:inbox' %}">{% include "partials/icon.html" with name="inbox" %} Inbox{% if nav_counts.inbox %}<span class="count">{{ nav_counts.inbox }}</span>{% endif %}</a>
     <a class="nav{% if section == 'announcements' %} active{% endif %}" href="{% url 'portal:announcements_list' %}">{% include "partials/icon.html" with name="megaphone" %} Announcements</a>
     <a class="nav{% if section == 'faqs' %} active{% endif %}" href="{% url 'portal:faqs_list' %}">{% include "partials/icon.html" with name="help" %} FAQs</a>
+    <a class="nav{% if section == 'leadership' %} active{% endif %}" href="{% url 'portal:leadership_list' %}">{% include "partials/icon.html" with name="users" %} Leadership</a>
     <a class="nav{% if section == 'settings' %} active{% endif %}" href="{% url 'portal:settings' %}">{% include "partials/icon.html" with name="settings" %} Site settings</a>
 
     <div class="side-foot">

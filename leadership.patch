@@ -1,0 +1,386 @@
+diff --git a/README.md b/README.md
+index 67e0b11..8679612 100644
+--- a/README.md
++++ b/README.md
+@@ -78,7 +78,8 @@ Delete these accounts before going live.
+ | **Organisations** | Approve/reject, see employees and their enrolments |
+ | **Inbox** | Contact-form messages and corporate training inquiries with status tracking |
+ | **Announcements / FAQs** | Notices on learner dashboards; the public Help Centre |
+-| **Site settings** | Brand name, tagline, hero text and images, about page, leadership, contact details, M-PESA Paybill, registration open/closed, auto-approve students, privacy policy and terms |
++| **Leadership** | Add, edit, reorder or remove leaders with any role title, a photo and a bio; choose who appears in the footer and signs certificates |
++| **Site settings** | Brand name, tagline, hero text and images, about page, contact details, M-PESA Paybill, registration open/closed, auto-approve students, privacy policy and terms |
+ 
+ The standard Django admin is also available at `/django-admin/` for superusers.
+ 
+diff --git a/core/admin.py b/core/admin.py
+index e892c51..6c9dc40 100644
+--- a/core/admin.py
++++ b/core/admin.py
+@@ -1,6 +1,6 @@
+ from django.contrib import admin
+ 
+-from .models import FAQ, Announcement, ContactMessage, CorporateInquiry, SiteSettings
++from .models import FAQ, Announcement, ContactMessage, CorporateInquiry, LeadershipMember, SiteSettings
+ 
+ 
+ @admin.register(SiteSettings)
+@@ -36,3 +36,9 @@ class CorporateInquiryAdmin(admin.ModelAdmin):
+     list_display = ("organisation", "full_name", "email", "phone", "status", "created_at")
+     list_filter = ("status",)
+     search_fields = ("organisation", "full_name", "email")
++
++
++@admin.register(LeadershipMember)
++class LeadershipMemberAdmin(admin.ModelAdmin):
++    list_display = ("name", "role", "order", "is_active")
++    list_editable = ("role", "order", "is_active")
+diff --git a/core/context_processors.py b/core/context_processors.py
+index bae9d9e..d87638f 100644
+--- a/core/context_processors.py
++++ b/core/context_processors.py
+@@ -1,4 +1,4 @@
+-from .models import SiteSettings
++from .models import LeadershipMember, SiteSettings
+ 
+ 
+ def site(request):
+@@ -10,6 +10,7 @@ def site(request):
+ 
+     return {
+         "site": SiteSettings.load(),
++        "leaders": LeadershipMember.objects.filter(is_active=True),
+         "footer_services": Service.objects.on_programmes_page().only("title", "slug", "code")[:6],
+         # Daraja C2B: payments to the Paybill are confirmed automatically when enabled
+         "mpesa_auto": mpesa["ENABLED"],
+diff --git a/core/migrations/0002_leadershipmember.py b/core/migrations/0002_leadershipmember.py
+new file mode 100644
+index 0000000..eb32c19
+--- /dev/null
++++ b/core/migrations/0002_leadershipmember.py
+@@ -0,0 +1,45 @@
++from django.db import migrations, models
++
++
++def copy_leaders(apps, schema_editor):
++    """Move the old fixed Founder / CEO fields into leadership records."""
++    SiteSettings = apps.get_model("core", "SiteSettings")
++    LeadershipMember = apps.get_model("core", "LeadershipMember")
++    # On a fresh install there is no settings row yet, so use the field defaults.
++    site = SiteSettings.objects.first() or SiteSettings()
++    if site.founder_name:
++        LeadershipMember.objects.create(
++            name=site.founder_name, role="Founder", bio=site.founder_bio,
++            contact=f"Contact: {site.contact_email}", order=1,
++            show_in_footer=True, signs_certificates=True,
++        )
++    if site.ceo_name:
++        LeadershipMember.objects.create(
++            name=site.ceo_name, role="Chief Executive Officer", bio=site.ceo_bio,
++            contact=f"Domain: {site.website}", order=2, show_in_footer=True,
++        )
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [("core", "0001_initial")]
++
++    operations = [
++        migrations.CreateModel(
++            name="LeadershipMember",
++            fields=[
++                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
++                ("name", models.CharField(max_length=120)),
++                ("role", models.CharField(help_text="Type any title, e.g. COO or Head of Training.", max_length=120)),
++                ("bio", models.TextField(blank=True)),
++                ("photo", models.ImageField(blank=True, help_text="A square photo works best.", upload_to="leadership/")),
++                ("contact", models.CharField(blank=True, help_text="Shown below the bio.", max_length=160, verbose_name="Contact line")),
++                ("order", models.PositiveIntegerField(default=0, help_text="Lower numbers appear first.")),
++                ("is_active", models.BooleanField(default=True, verbose_name="Show on website")),
++                ("show_in_footer", models.BooleanField(default=False)),
++                ("signs_certificates", models.BooleanField(default=False, help_text="Name and role appear on certificates. If several are ticked, the first is used.")),
++            ],
++            options={"ordering": ["order", "id"]},
++        ),
++        migrations.RunPython(copy_leaders, migrations.RunPython.noop),
++    ]
+diff --git a/core/migrations/0003_remove_fixed_leader_fields.py b/core/migrations/0003_remove_fixed_leader_fields.py
+new file mode 100644
+index 0000000..4248468
+--- /dev/null
++++ b/core/migrations/0003_remove_fixed_leader_fields.py
+@@ -0,0 +1,13 @@
++from django.db import migrations
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [("core", "0002_leadershipmember")]
++
++    operations = [
++        migrations.RemoveField(model_name="sitesettings", name="founder_name"),
++        migrations.RemoveField(model_name="sitesettings", name="founder_bio"),
++        migrations.RemoveField(model_name="sitesettings", name="ceo_name"),
++        migrations.RemoveField(model_name="sitesettings", name="ceo_bio"),
++    ]
+diff --git a/core/models.py b/core/models.py
+index deed8eb..0238b2a 100644
+--- a/core/models.py
++++ b/core/models.py
+@@ -38,18 +38,6 @@ class SiteSettings(models.Model):
+         default="To become a recognised African AI education brand empowering learners and institutions from "
+         "secondary school through executive leadership."
+     )
+-    founder_name = models.CharField(max_length=120, blank=True, default="Sakimba Sironka")
+-    founder_bio = models.TextField(
+-        blank=True,
+-        default="Founder of AI Forward Africa, driving curriculum design, grassroots access for Kenyan and African "
+-        "students, and institutional partnerships across schools, universities, and businesses.",
+-    )
+-    ceo_name = models.CharField(max_length=120, blank=True, default="Novil Dan Omondi")
+-    ceo_bio = models.TextField(
+-        blank=True,
+-        default="Chief Executive Officer leading operational growth, enterprise training delivery, strategic "
+-        "collaborations, and continental expansion of AI Forward Africa's certification standards.",
+-    )
+ 
+     # Contact
+     contact_email = models.EmailField(default="sironkasakimba@gmail.com")
+@@ -170,3 +158,29 @@ class CorporateInquiry(models.Model):
+ 
+     def __str__(self):
+         return f"{self.organisation} — {self.full_name}"
++
++
++class LeadershipMember(models.Model):
++    """A person shown under Leadership. The role is free text, so any title works."""
++
++    name = models.CharField(max_length=120)
++    role = models.CharField(max_length=120, help_text="Type any title, e.g. COO or Head of Training.")
++    bio = models.TextField(blank=True)
++    photo = models.ImageField(upload_to="leadership/", blank=True, help_text="A square photo works best.")
++    contact = models.CharField("Contact line", max_length=160, blank=True, help_text="Shown below the bio.")
++    order = models.PositiveIntegerField(default=0, help_text="Lower numbers appear first.")
++    is_active = models.BooleanField("Show on website", default=True)
++    show_in_footer = models.BooleanField(default=False)
++    signs_certificates = models.BooleanField(
++        default=False, help_text="Name and role appear on certificates. If several are ticked, the first is used."
++    )
++
++    class Meta:
++        ordering = ["order", "id"]
++
++    def __str__(self):
++        return self.name
++
++    @property
++    def initials(self):
++        return "".join(word[0] for word in self.name.split()[:2]).upper()
+diff --git a/core/tests.py b/core/tests.py
+index 63a4d9d..0151a46 100644
+--- a/core/tests.py
++++ b/core/tests.py
+@@ -1,7 +1,9 @@
+ """End-to-end tests for the main journeys and a render check of every page."""
+ import re
++import tempfile
+ 
+ from django.core import mail
++from django.core.files.uploadedfile import SimpleUploadedFile
+ from django.core.management import call_command
+ from django.test import TestCase
+ from django.urls import reverse
+@@ -348,3 +350,19 @@ class RenderEveryPageTests(SeededTestCase):
+         ])
+         csv = self.client.get(reverse("portal:students") + "?export=csv")
+         self.assertEqual(csv["Content-Type"], "text/csv")
++
++
++class LeadershipTests(SeededTestCase):
++    def test_admin_can_add_a_leader_with_any_role_and_photo(self):
++        self.client.force_login(self.admin)
++        gif = (b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00"
++               b",\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
++        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
++            response = self.client.post(reverse("portal:leadership_create"), {
++                "name": "Jane Wanjiku", "role": "Chief Operating Officer", "order": 3, "is_active": "on",
++                "photo": SimpleUploadedFile("jane.gif", gif, content_type="image/gif"),
++            })
++            self.assertRedirects(response, reverse("portal:leadership_list"))
++            about = self.client.get(reverse("core:about"))
++        self.assertContains(about, "Chief Operating Officer")
++        self.assertContains(about, "leadership/jane")
+diff --git a/core/views.py b/core/views.py
+index b5a1300..1573779 100644
+--- a/core/views.py
++++ b/core/views.py
+@@ -8,7 +8,7 @@ from services.models import Service, Unit
+ 
+ from . import notifications
+ from .forms import ContactForm, CorporateInquiryForm
+-from .models import FAQ, SiteSettings
++from .models import FAQ, LeadershipMember, SiteSettings
+ 
+ 
+ def home(request):
+@@ -87,7 +87,10 @@ def certificate_detail(request, certificate_id):
+         certificate_id__iexact=certificate_id,
+     )
+     total_hours = certificate.service.units.aggregate(t=Sum("hours"))["t"] or 0
+-    return render(request, "core/certificate_detail.html", {"certificate": certificate, "total_hours": total_hours})
++    signer = LeadershipMember.objects.filter(is_active=True, signs_certificates=True).first()
++    return render(request, "core/certificate_detail.html", {
++        "certificate": certificate, "total_hours": total_hours, "signer": signer,
++    })
+ 
+ 
+ def error_404(request, exception):
+diff --git a/portal/forms.py b/portal/forms.py
+index 2f3de7e..ebbfe93 100644
+--- a/portal/forms.py
++++ b/portal/forms.py
+@@ -13,8 +13,6 @@ class SiteSettingsForm(forms.ModelForm):
+             "about_intro": forms.Textarea(attrs={"rows": 3}),
+             "mission": forms.Textarea(attrs={"rows": 2}),
+             "vision": forms.Textarea(attrs={"rows": 2}),
+-            "founder_bio": forms.Textarea(attrs={"rows": 3}),
+-            "ceo_bio": forms.Textarea(attrs={"rows": 3}),
+             "privacy_policy": forms.Textarea(attrs={"rows": 8, "placeholder": "Separate paragraphs with a blank line."}),
+             "terms_and_conditions": forms.Textarea(attrs={"rows": 8, "placeholder": "Separate paragraphs with a blank line."}),
+         }
+@@ -22,7 +20,7 @@ class SiteSettingsForm(forms.ModelForm):
+     SECTIONS = [
+         ("Branding", ["site_name", "tagline", "short_description"]),
+         ("Home page", ["hero_eyebrow", "hero_title", "hero_subtitle", "hero_image"]),
+-        ("About page", ["about_intro", "mission", "vision", "about_image", "founder_name", "founder_bio", "ceo_name", "ceo_bio"]),
++        ("About page", ["about_intro", "mission", "vision", "about_image"]),
+         ("Contact details", ["contact_email", "contact_phone", "website", "location"]),
+         ("Payments", ["mpesa_paybill", "mpesa_account_hint"]),
+         ("Registration", ["registration_open", "auto_approve_students"]),
+diff --git a/portal/urls.py b/portal/urls.py
+index 2f7cec6..1a5a3ed 100644
+--- a/portal/urls.py
++++ b/portal/urls.py
+@@ -1,7 +1,7 @@
+ from django import forms
+ from django.urls import path
+ 
+-from core.models import FAQ, Announcement
++from core.models import FAQ, Announcement, LeadershipMember
+ from services.models import ServiceCategory
+ 
+ from . import views
+@@ -74,3 +74,10 @@ urlpatterns += crud_urls(
+     title="Announcement", plural="Announcements", help_text="Notices shown on learner dashboards.",
+     widgets={"body": forms.Textarea(attrs={"rows": 5})},
+ )
++urlpatterns += crud_urls(
++    "leadership", LeadershipMember,
++    fields=["name", "role", "photo", "bio", "contact", "order", "is_active", "show_in_footer", "signs_certificates"],
++    columns=[("Name", "name"), ("Role", "role"), ("Order", "order"), ("On website", "is_active")],
++    title="Leader", plural="Leadership", help_text="People, roles and photos shown on the About page.",
++    widgets={"bio": forms.Textarea(attrs={"rows": 4})},
++)
+diff --git a/static/css/site.css b/static/css/site.css
+index 2b259c4..1391452 100644
+--- a/static/css/site.css
++++ b/static/css/site.css
+@@ -352,6 +352,7 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
+ 
+ /* ---------- Leadership / steps ---------- */
+ .person { border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; background: #fff; }
++.person .photo { display: flex; align-items: center; justify-content: center; width: 120px; height: 120px; margin-bottom: 18px; border-radius: 50%; object-fit: cover; background: var(--soft); border: 1px solid var(--line); color: var(--muted); font-size: 1.8rem; font-weight: 600; }
+ .person .role { font-size: .8rem; color: var(--accent-dark); font-weight: 500; }
+ .person h3 { margin: 8px 0 10px; }
+ .person p { font-size: .95rem; font-weight: 300; }
+diff --git a/templates/base.html b/templates/base.html
+index 2842f5c..e96d129 100644
+--- a/templates/base.html
++++ b/templates/base.html
+@@ -67,8 +67,7 @@
+         <div class="f-meta">
+           {% if site.website %}<span>Website: {{ site.website }}</span>{% endif %}
+           {% if site.contact_email %}<span>Email: {{ site.contact_email }}</span>{% endif %}
+-          {% if site.founder_name %}<span>Founder: {{ site.founder_name }}</span>{% endif %}
+-          {% if site.ceo_name %}<span>CEO: {{ site.ceo_name }}</span>{% endif %}
++          {% for leader in leaders %}{% if leader.show_in_footer %}<span>{{ leader.role }}: {{ leader.name }}</span>{% endif %}{% endfor %}
+         </div>
+       </div>
+       <div>
+diff --git a/templates/core/about.html b/templates/core/about.html
+index 0872257..9d5f693 100644
+--- a/templates/core/about.html
++++ b/templates/core/about.html
+@@ -27,27 +27,20 @@
+       </div>
+     </div>
+ 
+-    {% if site.founder_name or site.ceo_name %}
++    {% if leaders %}
+     <hr style="margin:72px 0 56px">
+     <span class="eyebrow">Executive Leadership</span>
+     <h2>Guided by Builders &amp; Educators</h2>
+     <div class="grid grid-2 mt-3">
+-      {% if site.founder_name %}
++      {% for leader in leaders %}
+       <div class="person">
+-        <span class="role">Founder</span>
+-        <h3>{{ site.founder_name }}</h3>
+-        <p>{{ site.founder_bio }}</p>
+-        <span class="meta">Contact: {{ site.contact_email }}</span>
++        {% if leader.photo %}<img class="photo" src="{{ leader.photo.url }}" alt="{{ leader.name }}">{% else %}<span class="photo" aria-hidden="true">{{ leader.initials }}</span>{% endif %}
++        <span class="role">{{ leader.role }}</span>
++        <h3>{{ leader.name }}</h3>
++        {% if leader.bio %}<p>{{ leader.bio }}</p>{% endif %}
++        {% if leader.contact %}<span class="meta">{{ leader.contact }}</span>{% endif %}
+       </div>
+-      {% endif %}
+-      {% if site.ceo_name %}
+-      <div class="person">
+-        <span class="role">Chief Executive Officer</span>
+-        <h3>{{ site.ceo_name }}</h3>
+-        <p>{{ site.ceo_bio }}</p>
+-        <span class="meta">Domain: {{ site.website }}</span>
+-      </div>
+-      {% endif %}
++      {% endfor %}
+     </div>
+     {% endif %}
+ 
+diff --git a/templates/core/certificate_detail.html b/templates/core/certificate_detail.html
+index 899b2fa..f0dacc7 100644
+--- a/templates/core/certificate_detail.html
++++ b/templates/core/certificate_detail.html
+@@ -20,7 +20,7 @@
+         <span class="cert-programme">{{ certificate.service.title }}</span>
+         {% if total_hours %}comprising {{ total_hours }} hours of structured learning{% endif %}{% if certificate.grade %}, awarded with <strong>{{ certificate.grade }}</strong>{% endif %}.</p>
+       <div class="cert-foot">
+-        <div class="sig"><strong>{{ site.founder_name|default:"Programme Director" }}</strong>Founder</div>
++        <div class="sig"><strong>{{ signer.name|default:"Programme Director" }}</strong>{{ signer.role|default:site.site_name }}</div>
+         <div class="seal">{{ site.tagline }}</div>
+         <div class="sig"><strong>{{ certificate.issued_at|date:"j F Y" }}</strong>Date of issue</div>
+       </div>
+diff --git a/templates/portal/base_portal.html b/templates/portal/base_portal.html
+index 048ba69..fa2d801 100644
+--- a/templates/portal/base_portal.html
++++ b/templates/portal/base_portal.html
+@@ -25,6 +25,7 @@
+     <a class="nav{% if section == 'inbox' %} active{% endif %}" href="{% url 'portal:inbox' %}">{% include "partials/icon.html" with name="inbox" %} Inbox{% if nav_counts.inbox %}<span class="count">{{ nav_counts.inbox }}</span>{% endif %}</a>
+     <a class="nav{% if section == 'announcements' %} active{% endif %}" href="{% url 'portal:announcements_list' %}">{% include "partials/icon.html" with name="megaphone" %} Announcements</a>
+     <a class="nav{% if section == 'faqs' %} active{% endif %}" href="{% url 'portal:faqs_list' %}">{% include "partials/icon.html" with name="help" %} FAQs</a>
++    <a class="nav{% if section == 'leadership' %} active{% endif %}" href="{% url 'portal:leadership_list' %}">{% include "partials/icon.html" with name="users" %} Leadership</a>
+     <a class="nav{% if section == 'settings' %} active{% endif %}" href="{% url 'portal:settings' %}">{% include "partials/icon.html" with name="settings" %} Site settings</a>
+ 
+     <div class="side-foot">
+diff --git a/templates/portal/generic_form.html b/templates/portal/generic_form.html
+index a7944a7..1139c3c 100644
+--- a/templates/portal/generic_form.html
++++ b/templates/portal/generic_form.html
+@@ -4,7 +4,7 @@
+ 
+ {% block portal_content %}
+ <div class="page-title"><div><h1>{% if object %}Edit {{ title|lower }}{% else %}New {{ title|lower }}{% endif %}</h1><p>{{ help_text }}</p></div></div>
+-<form method="post" class="panel" style="max-width:760px" novalidate>
++<form method="post" enctype="multipart/form-data" class="panel" style="max-width:760px" novalidate>
+   {% csrf_token %}
+   <div class="panel-body">
+     {% include "partials/form_errors.html" %}
