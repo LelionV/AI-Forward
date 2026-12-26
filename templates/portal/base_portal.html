@@ -27,6 +27,7 @@
     <a class="nav{% if section == 'faqs' %} active{% endif %}" href="{% url 'portal:faqs_list' %}">{% include "partials/icon.html" with name="help" %} FAQs</a>
     <a class="nav{% if section == 'leadership' %} active{% endif %}" href="{% url 'portal:leadership_list' %}">{% include "partials/icon.html" with name="users" %} Leadership</a>
     <a class="nav{% if section == 'settings' %} active{% endif %}" href="{% url 'portal:settings' %}">{% include "partials/icon.html" with name="settings" %} Site settings</a>
+    {% if user.is_superuser %}<a class="nav{% if section == 'email' %} active{% endif %}" href="{% url 'portal:email_settings' %}">{% include "partials/icon.html" with name="mail" %} Email notifications</a>{% endif %}
 
     <div class="side-foot">
       <a href="{% url 'core:home' %}" target="_blank">View public site ↗</a>

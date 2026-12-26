@@ -79,6 +79,7 @@ Delete these accounts before going live.
 | **Inbox** | Contact-form messages and corporate training inquiries with status tracking |
 | **Announcements / FAQs** | Notices on learner dashboards; the public Help Centre |
 | **Leadership** | Add, edit, reorder or remove leaders with any role title, a photo and a bio; choose who appears in the footer and signs certificates |
+| **Email notifications** | (Superuser) SMTP server, sender, admin recipients, and who is emailed on registration, approval and rejection |
 | **Site settings** | Brand name, tagline, hero text and images, about page, contact details, M-PESA Paybill, registration open/closed, auto-approve students, privacy policy and terms |
 
 The standard Django admin is also available at `/django-admin/` for superusers.

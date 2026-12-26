@@ -27,10 +27,6 @@ def register(request):
         user, profile = form.save(auto_approve=site.auto_approve_students)
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
         notifications.student_registered(profile, request)
-        notifications.notify_admins(
-            "New student registration",
-            f"{user.full_name} ({user.email}) registered as {profile.student_id}. Review it in the management portal.",
-        )
         messages.success(request, f"Welcome! Your Student ID is {profile.student_id}.")
         return redirect("learning:dashboard")
     return render(request, "accounts/register.html", {"form": form})

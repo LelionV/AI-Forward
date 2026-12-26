@@ -78,10 +78,7 @@ def enroll(request, slug):
             messages.success(request, f"You're enrolled in {service.title}. Start learning below.")
         else:
             messages.success(request, f"Enrolment request for {service.title} sent. An administrator will review it shortly.")
-            notifications.notify_admins(
-                "New enrolment request",
-                f"{request.user.full_name} requested {service.code} · {service.title} ({enrollment.get_mode_display()}).",
-            )
+        notifications.enrollment_requested(enrollment, request)
         return redirect(enrollment)
     return render(request, "learning/enroll.html", {"service": service, "form": form})
 

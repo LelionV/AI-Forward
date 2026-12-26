@@ -1,0 +1,29 @@
+{% extends "portal/base_portal.html" %}
+{% block page_title %}Email notifications{% endblock %}
+{% block crumbs %}<strong>Email notifications</strong>{% endblock %}
+
+{% block portal_content %}
+<div class="page-title">
+  <div><h1>Email notifications</h1><p>Choose who is emailed about registrations, approvals and rejections, and which mail server sends it.</p></div>
+  <form method="post" action="{% url 'portal:email_test' %}">
+    {% csrf_token %}
+    <button class="btn btn-sm btn-outline" type="submit">Send test email to me</button>
+  </form>
+</div>
+<p class="muted small">Save your changes before sending a test.</p>
+<form method="post" novalidate style="max-width:900px">
+  {% csrf_token %}
+  {% include "partials/form_errors.html" %}
+  <div class="stack">
+    {% for title, fields in form.sections %}
+    <div class="panel">
+      <div class="panel-head"><h3>{{ title }}</h3></div>
+      <div class="panel-body"><div class="form-grid">
+        {% for field in fields %}{% include "partials/field.html" with full=True %}{% endfor %}
+      </div></div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="sticky-actions"><button class="btn btn-sm btn-primary" type="submit">Save settings</button></div>
+</form>
+{% endblock %}

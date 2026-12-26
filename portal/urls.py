@@ -50,6 +50,8 @@ urlpatterns = [
 
     # Settings
     path("settings/", views.site_settings, name="settings"),
+    path("settings/email/", views.email_settings, name="email_settings"),
+    path("settings/email/test/", views.email_test, name="email_test"),
 ]
 
 urlpatterns += crud_urls(

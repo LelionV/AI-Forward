@@ -154,17 +154,19 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # ---------------------------------------------------------------------------
-# Email (console in development; SMTP when EMAIL_HOST is set)
+# Email: the SMTP server saved in the portal wins; otherwise EMAIL_HOST, or the console in development
 # ---------------------------------------------------------------------------
 if env("EMAIL_HOST"):
-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_FALLBACK_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
     EMAIL_HOST = env("EMAIL_HOST")
     EMAIL_PORT = int(env("EMAIL_PORT", "587"))
     EMAIL_HOST_USER = env("EMAIL_HOST_USER", "")
     EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", "")
     EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 else:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    EMAIL_FALLBACK_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# Sends through the portal settings, else through EMAIL_FALLBACK_BACKEND
+EMAIL_BACKEND = "core.mail.PortalEmailBackend"
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "AI Forward Africa <no-reply@aiforwardafrica.com>")
 
 # ---------------------------------------------------------------------------

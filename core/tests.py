@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from accounts.models import StudentProfile, User
-from core.models import ContactMessage, CorporateInquiry
+from core.models import ContactMessage, CorporateInquiry, NotificationConfig
 from learning.models import Certificate, Enrollment, UnitProgress
 from organisations.models import EmployeeProfile, Organisation
 from services.models import Service
@@ -255,9 +255,10 @@ class OrganisationTests(SeededTestCase):
         self.assertEqual(emp.user.student_profile.status, "approved")
         e = Enrollment.objects.get(student=emp.user)
         self.assertEqual((e.organisation, e.mode), (org, "corporate"))
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("password", mail.outbox[0].body.lower())
-        link = re.search(r"https?://\S+/password/reset/\S+/", mail.outbox[0].body)
+        invites = [m for m in mail.outbox if m.to == ["peter@sacco.co.ke"]]
+        self.assertEqual(len(invites), 1)
+        self.assertIn("password", invites[0].body.lower())
+        link = re.search(r"https?://\S+/password/reset/\S+/", invites[0].body)
         self.assertIsNotNone(link)
 
         report = self.client.get(reverse("organisations:export"))
@@ -366,3 +367,35 @@ class LeadershipTests(SeededTestCase):
             about = self.client.get(reverse("core:about"))
         self.assertContains(about, "Chief Operating Officer")
         self.assertContains(about, "leadership/jane")
+
+
+class EmailNotificationTests(SeededTestCase):
+    def recipients(self):
+        return sorted(address for message in mail.outbox for address in message.to)
+
+    def test_student_and_admins_are_emailed_on_each_step(self):
+        NotificationConfig.objects.update_or_create(pk=1, defaults={"admin_emails": "office@example.com"})
+        both = ["amina@example.com", "office@example.com"]
+        self.register()
+        self.assertEqual(self.recipients(), both)
+
+        profile = StudentProfile.objects.get(user__email="amina@example.com")
+        self.client.force_login(self.admin)
+        for action in ("approve", "reject"):
+            mail.outbox.clear()
+            self.client.post(reverse("portal:student_action", args=[profile.pk]), {"action": action})
+            self.assertEqual(self.recipients(), both)
+
+    def test_switched_off_recipient_gets_nothing(self):
+        NotificationConfig.objects.update_or_create(
+            pk=1, defaults={"admin_emails": "office@example.com", "registered_admin": False}
+        )
+        self.register()
+        self.assertEqual(self.recipients(), ["amina@example.com"])
+
+    def test_only_superusers_open_the_settings(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("portal:email_settings")), "SMTP server")
+        staff = User.objects.create_user(email="staff@example.com", password=PASSWORD, full_name="Staff", is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(reverse("portal:email_settings")).status_code, 302)

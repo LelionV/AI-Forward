@@ -27,11 +27,7 @@ def portal(request):
     if request.method == "POST" and form.is_valid():
         organisation = form.save()
         login(request, organisation.coordinator, backend="django.contrib.auth.backends.ModelBackend")
-        notifications.notify_admins(
-            "New organisation registration",
-            f"{organisation.name} ({organisation.get_industry_display()}) registered. "
-            f"Coordinator: {organisation.coordinator.full_name} <{organisation.coordinator.email}>.",
-        )
+        notifications.organisation_registered(organisation, request)
         messages.success(request, f"{organisation.name} is registered. We'll notify you once it's approved.")
         return redirect("organisations:dashboard")
     return render(request, "organisations/portal.html", {"form": form})
@@ -110,6 +106,7 @@ def add_employee(request):
             email_template_name="registration/employee_invite_email.txt",
             extra_email_context={"organisation": organisation},
         )
+    notifications.employee_added(user, organisation)
     messages.success(request, f"{user.full_name} was added and has been emailed a link to set their password.")
     return redirect("organisations:dashboard")
 
@@ -125,8 +122,9 @@ def enrol_employee(request):
     if form.is_valid():
         employee = form.cleaned_data["employee"]
         service = form.cleaned_data["service"]
-        _, created = _enrol(employee.user, service, organisation)
+        enrollment, created = _enrol(employee.user, service, organisation)
         if created:
+            notifications.enrollment_requested(enrollment, request)
             messages.success(request, f"{employee.user.full_name} enrolled in {service.title}.")
         else:
             messages.info(request, f"{employee.user.full_name} is already enrolled in {service.title}.")

@@ -1,8 +1,10 @@
 import csv
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib import messages
 from django.core.cache import cache
+from django.core.mail import send_mail
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
@@ -15,7 +17,7 @@ from django.views.decorators.http import require_POST
 from accounts.decorators import staff_required, superuser_required
 from accounts.models import StudentProfile
 from core import notifications
-from core.models import ContactMessage, CorporateInquiry, SiteSettings
+from core.models import ContactMessage, CorporateInquiry, NotificationConfig, SiteSettings
 from core.utils import redirect_back
 from learning.models import Certificate, Enrollment
 from organisations.models import Organisation
@@ -27,7 +29,7 @@ from payments.models import MpesaConfig, MpesaTransaction
 from services.forms import ServiceForm, UnitFormSet
 from services.models import Service
 
-from .forms import SiteSettingsForm
+from .forms import NotificationConfigForm, SiteSettingsForm
 
 
 def _paginate(request, queryset, per_page=25):
@@ -334,7 +336,7 @@ def enrollment_action(request, pk):
         enrollment.payment_status = Enrollment.PaymentStatus.UNPAID
         enrollment.admin_note = note or "The payment reference could not be verified. Please resubmit."
         enrollment.save(update_fields=["payment_status", "admin_note"])
-        notifications.enrollment_status_changed(enrollment, request)
+        notifications.payment_rejected(enrollment, request)
         messages.success(request, "Payment marked as not received; the learner can resubmit.")
     elif action == "mark_completed":
         enrollment.status = Enrollment.Status.COMPLETED
@@ -667,3 +669,31 @@ def site_settings(request):
         messages.success(request, "Site settings saved.")
         return redirect("portal:settings")
     return render(request, "portal/settings.html", {"section": "settings", "form": form})
+
+
+# Superuser only: this page holds the email password.
+@superuser_required
+def email_settings(request):
+    config = NotificationConfig.load()
+    form = NotificationConfigForm(request.POST or None, instance=config)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Email settings saved.")
+        return redirect("portal:email_settings")
+    return render(request, "portal/email_settings.html", {"section": "email", "form": form})
+
+
+@require_POST
+@superuser_required
+def email_test(request):
+    host = NotificationConfig.load().smtp_host
+    try:
+        send_mail("Test email", "Your email settings work.", settings.DEFAULT_FROM_EMAIL, [request.user.email])
+    except Exception as exc:
+        messages.error(request, f"Test failed: {exc}")
+    else:
+        if host:
+            messages.success(request, f"Test email sent to {request.user.email} through {host}.")
+        else:
+            messages.warning(request, "No SMTP server is saved here, so the server's default email settings were used.")
+    return redirect("portal:email_settings")

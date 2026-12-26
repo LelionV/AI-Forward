@@ -1,0 +1,681 @@
+diff --git a/README.md b/README.md
+index 8679612..e771a93 100644
+--- a/README.md
++++ b/README.md
+@@ -79,6 +79,7 @@ Delete these accounts before going live.
+ | **Inbox** | Contact-form messages and corporate training inquiries with status tracking |
+ | **Announcements / FAQs** | Notices on learner dashboards; the public Help Centre |
+ | **Leadership** | Add, edit, reorder or remove leaders with any role title, a photo and a bio; choose who appears in the footer and signs certificates |
++| **Email notifications** | (Superuser) SMTP server, sender, admin recipients, and who is emailed on registration, approval and rejection |
+ | **Site settings** | Brand name, tagline, hero text and images, about page, contact details, M-PESA Paybill, registration open/closed, auto-approve students, privacy policy and terms |
+ 
+ The standard Django admin is also available at `/django-admin/` for superusers.
+diff --git a/accounts/views.py b/accounts/views.py
+index ed9b07f..54f35e0 100644
+--- a/accounts/views.py
++++ b/accounts/views.py
+@@ -27,10 +27,6 @@ def register(request):
+         user, profile = form.save(auto_approve=site.auto_approve_students)
+         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+         notifications.student_registered(profile, request)
+-        notifications.notify_admins(
+-            "New student registration",
+-            f"{user.full_name} ({user.email}) registered as {profile.student_id}. Review it in the management portal.",
+-        )
+         messages.success(request, f"Welcome! Your Student ID is {profile.student_id}.")
+         return redirect("learning:dashboard")
+     return render(request, "accounts/register.html", {"form": form})
+diff --git a/config/settings.py b/config/settings.py
+index f4f2cad..1c7a36d 100644
+--- a/config/settings.py
++++ b/config/settings.py
+@@ -154,17 +154,19 @@ MEDIA_ROOT = BASE_DIR / "media"
+ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+ 
+ # ---------------------------------------------------------------------------
+-# Email (console in development; SMTP when EMAIL_HOST is set)
++# Email: the SMTP server saved in the portal wins; otherwise EMAIL_HOST, or the console in development
+ # ---------------------------------------------------------------------------
+ if env("EMAIL_HOST"):
+-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
++    EMAIL_FALLBACK_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+     EMAIL_HOST = env("EMAIL_HOST")
+     EMAIL_PORT = int(env("EMAIL_PORT", "587"))
+     EMAIL_HOST_USER = env("EMAIL_HOST_USER", "")
+     EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", "")
+     EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+ else:
+-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
++    EMAIL_FALLBACK_BACKEND = "django.core.mail.backends.console.EmailBackend"
++# Sends through the portal settings, else through EMAIL_FALLBACK_BACKEND
++EMAIL_BACKEND = "core.mail.PortalEmailBackend"
+ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "AI Forward Africa <no-reply@aiforwardafrica.com>")
+ 
+ # ---------------------------------------------------------------------------
+diff --git a/core/mail.py b/core/mail.py
+new file mode 100644
+index 0000000..1bffc87
+--- /dev/null
++++ b/core/mail.py
+@@ -0,0 +1,33 @@
++"""Email backend that uses the SMTP server saved in the management portal.
++
++Every email the site sends goes through here, including password resets and
++employee invitations. With no server saved, the server's own settings apply.
++"""
++from email.utils import formataddr
++
++from django.conf import settings
++from django.core.mail import get_connection
++from django.core.mail.backends.base import BaseEmailBackend
++
++SMTP = "django.core.mail.backends.smtp.EmailBackend"
++
++
++class PortalEmailBackend(BaseEmailBackend):
++    def send_messages(self, email_messages):
++        from .models import NotificationConfig
++
++        config = NotificationConfig.load()
++        if not config.smtp_host:
++            fallback = get_connection(settings.EMAIL_FALLBACK_BACKEND, fail_silently=self.fail_silently)
++            return fallback.send_messages(email_messages)
++
++        for message in email_messages:
++            if config.from_email and message.from_email == settings.DEFAULT_FROM_EMAIL:
++                message.from_email = formataddr((config.from_name, config.from_email))
++        connection = get_connection(
++            SMTP, fail_silently=self.fail_silently, host=config.smtp_host, port=config.smtp_port,
++            username=config.username, password=config.password,
++            use_tls=config.security == config.Security.TLS, use_ssl=config.security == config.Security.SSL,
++            timeout=15,
++        )
++        return connection.send_messages(email_messages)
+diff --git a/core/migrations/0004_notificationconfig.py b/core/migrations/0004_notificationconfig.py
+new file mode 100644
+index 0000000..9102e70
+--- /dev/null
++++ b/core/migrations/0004_notificationconfig.py
+@@ -0,0 +1,30 @@
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [("core", "0003_remove_fixed_leader_fields")]
++
++    operations = [
++        migrations.CreateModel(
++            name="NotificationConfig",
++            fields=[
++                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
++                ("smtp_host", models.CharField(blank=True, help_text="e.g. smtp.gmail.com. Leave blank to use the server's own email settings.", max_length=200, verbose_name="SMTP server")),
++                ("smtp_port", models.PositiveIntegerField(default=587, verbose_name="Port")),
++                ("security", models.CharField(choices=[("tls", "STARTTLS (usually port 587)"), ("ssl", "SSL (usually port 465)"), ("none", "None (testing only)")], default="tls", max_length=4)),
++                ("username", models.CharField(blank=True, max_length=200)),
++                ("password", models.CharField(blank=True, max_length=200)),
++                ("from_name", models.CharField(blank=True, max_length=120, verbose_name="Sender name")),
++                ("from_email", models.EmailField(blank=True, max_length=254, verbose_name="Sender email")),
++                ("admin_emails", models.TextField(blank=True, help_text="One or more addresses, separated by commas or new lines. Blank uses the site contact email.", verbose_name="Admin recipients")),
++                ("registered_student", models.BooleanField(default=True, verbose_name="Email the student")),
++                ("registered_admin", models.BooleanField(default=True, verbose_name="Email the admins")),
++                ("accepted_student", models.BooleanField(default=True, verbose_name="Email the student")),
++                ("accepted_admin", models.BooleanField(default=True, verbose_name="Email the admins")),
++                ("rejected_student", models.BooleanField(default=True, verbose_name="Email the student")),
++                ("rejected_admin", models.BooleanField(default=True, verbose_name="Email the admins")),
++            ],
++            options={"verbose_name": "email settings", "verbose_name_plural": "email settings"},
++        ),
++    ]
+diff --git a/core/models.py b/core/models.py
+index 0238b2a..0837969 100644
+--- a/core/models.py
++++ b/core/models.py
+@@ -184,3 +184,48 @@ class LeadershipMember(models.Model):
+     @property
+     def initials(self):
+         return "".join(word[0] for word in self.name.split()[:2]).upper()
++
++
++class NotificationConfig(models.Model):
++    """Email server and notification switches edited in the management portal (single row)."""
++
++    class Security(models.TextChoices):
++        TLS = "tls", "STARTTLS (usually port 587)"
++        SSL = "ssl", "SSL (usually port 465)"
++        NONE = "none", "None (testing only)"
++
++    smtp_host = models.CharField(
++        "SMTP server", max_length=200, blank=True,
++        help_text="e.g. smtp.gmail.com. Leave blank to use the server's own email settings.",
++    )
++    smtp_port = models.PositiveIntegerField("Port", default=587)
++    security = models.CharField(max_length=4, choices=Security.choices, default=Security.TLS)
++    username = models.CharField(max_length=200, blank=True)
++    password = models.CharField(max_length=200, blank=True)
++    from_name = models.CharField("Sender name", max_length=120, blank=True)
++    from_email = models.EmailField("Sender email", blank=True)
++    admin_emails = models.TextField(
++        "Admin recipients", blank=True,
++        help_text="One or more addresses, separated by commas or new lines. Blank uses the site contact email.",
++    )
++
++    registered_student = models.BooleanField("Email the student", default=True)
++    registered_admin = models.BooleanField("Email the admins", default=True)
++    accepted_student = models.BooleanField("Email the student", default=True)
++    accepted_admin = models.BooleanField("Email the admins", default=True)
++    rejected_student = models.BooleanField("Email the student", default=True)
++    rejected_admin = models.BooleanField("Email the admins", default=True)
++
++    class Meta:
++        verbose_name = verbose_name_plural = "email settings"
++
++    def __str__(self):
++        return "Email settings"
++
++    def save(self, *args, **kwargs):
++        self.pk = 1
++        super().save(*args, **kwargs)
++
++    @classmethod
++    def load(cls):
++        return cls.objects.get_or_create(pk=1)[0]
+diff --git a/core/notifications.py b/core/notifications.py
+index 7d01005..b170129 100644
+--- a/core/notifications.py
++++ b/core/notifications.py
+@@ -9,7 +9,7 @@ from django.conf import settings
+ from django.core.mail import send_mail
+ from django.urls import reverse
+ 
+-from .models import SiteSettings
++from .models import NotificationConfig, SiteSettings
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -26,15 +26,77 @@ def _send(subject, body, to):
+         logger.exception("Could not send '%s' email to %s", subject, to)
+ 
+ 
++def admin_recipients():
++    saved = NotificationConfig.load().admin_emails.replace(",", "\n").splitlines()
++    return [a.strip() for a in saved if a.strip()] or [SiteSettings.load().contact_email]
++
++
++def _event(event, subject, admin_body, student=None):
++    """Email the student and/or the admins, as switched on for this event.
++
++    ``event`` is "registered", "accepted" or "rejected"; ``student`` is (body, address).
++    """
++    config = NotificationConfig.load()
++    if student and getattr(config, f"{event}_student"):
++        _send(subject, student[0], student[1])
++    if getattr(config, f"{event}_admin"):
++        for address in admin_recipients():
++            _send(f"Admin: {subject}", admin_body, address)
++
++
+ def student_registered(profile, request=None):
+     user = profile.user
+-    _send(
+-        "Registration received",
+-        f"Hello {user.get_short_name()},\n\n"
+-        f"Thank you for registering. Your Student ID is {profile.student_id}.\n"
+-        "Our admissions team will review your account shortly and email you once it is approved.\n\n"
+-        f"Sign in any time: {_absolute(request, reverse('accounts:login'))}\n",
+-        user.email,
++    next_step = (
++        "" if profile.is_approved
++        else "Our admissions team will review your account shortly and email you once it is approved.\n"
++    )
++    _event(
++        "registered", "Registration received",
++        f"{user.full_name} ({user.email}) registered as {profile.student_id}.\n"
++        f"Review: {_absolute(request, reverse('portal:student_detail', args=[profile.pk]))}\n",
++        (
++            f"Hello {user.get_short_name()},\n\n"
++            f"Thank you for registering. Your Student ID is {profile.student_id}.\n{next_step}\n"
++            f"Sign in any time: {_absolute(request, reverse('accounts:login'))}\n",
++            user.email,
++        ),
++    )
++    if profile.is_approved:  # auto-approval is on
++        student_status_changed(profile, request)
++
++
++def employee_added(user, organisation):
++    """Admin copy only: the employee already receives an invitation email."""
++    _event("registered", "Employee registered", f"{user.full_name} ({user.email}) was added by {organisation.name}.\n")
++
++
++def enrollment_requested(enrollment, request=None):
++    user = enrollment.student
++    course = f"{enrollment.service.code} · {enrollment.service.title}"
++    _event(
++        "registered", "Enrolment request received",
++        f"{user.full_name} ({user.email}) requested {course} ({enrollment.get_mode_display()}).\n",
++        (
++            f"Hello {user.get_short_name()},\n\nWe received your enrolment request for {course}.\n"
++            f"{_absolute(request, enrollment.get_absolute_url())}\n",
++            user.email,
++        ),
++    )
++    if enrollment.status == enrollment.Status.ACTIVE:  # auto-approved
++        enrollment_status_changed(enrollment, request)
++
++
++def organisation_registered(organisation, request=None):
++    coordinator = organisation.coordinator
++    _event(
++        "registered", "Organisation registration received",
++        f"{organisation.name} ({organisation.get_industry_display()}) registered. "
++        f"Coordinator: {coordinator.full_name} <{coordinator.email}>.\n",
++        (
++            f"Hello {coordinator.get_short_name()},\n\nWe received the registration for {organisation.name}. "
++            "We'll email you once it has been reviewed.\n",
++            coordinator.email,
++        ),
+     )
+ 
+ 
+@@ -56,17 +118,46 @@ def student_status_changed(profile, request=None):
+             + "\nReply to this email if you have any questions.\n"
+         )
+         subject = "Account status update"
+-    _send(subject, body, user.email)
++
++    event = {profile.Status.APPROVED: "accepted", profile.Status.REJECTED: "rejected"}.get(profile.status)
++    if not event:  # e.g. suspended: always tell the student
++        _send(subject, body, user.email)
++        return
++    _event(
++        event, subject,
++        f"{user.full_name} ({user.email}, {profile.student_id}) is now: {profile.get_status_display()}.\n"
++        + (f"\nNote: {profile.review_note}\n" if profile.review_note else ""),
++        (body, user.email),
++    )
+ 
+ 
+ def enrollment_status_changed(enrollment, request=None):
+     user = enrollment.student
+-    _send(
+-        f"{enrollment.service.code} enrolment update",
++    subject = f"{enrollment.service.code} enrolment update"
++    body = (
+         f"Hello {user.get_short_name()},\n\n"
+         f"Your enrolment in {enrollment.service.title} is now: {enrollment.get_status_display()}.\n"
+         + (f"\nNote: {enrollment.admin_note}\n" if enrollment.admin_note else "")
+-        + f"\n{_absolute(request, enrollment.get_absolute_url())}\n",
++        + f"\n{_absolute(request, enrollment.get_absolute_url())}\n"
++    )
++    event = {enrollment.Status.ACTIVE: "accepted", enrollment.Status.REJECTED: "rejected"}.get(enrollment.status)
++    if not event:  # e.g. cancelled
++        _send(subject, body, user.email)
++        return
++    _event(
++        event, subject,
++        f"{user.full_name} ({user.email}): enrolment in {enrollment.service.title} is now "
++        f"{enrollment.get_status_display()}.\n",
++        (body, user.email),
++    )
++
++
++def payment_rejected(enrollment, request=None):
++    user = enrollment.student
++    _send(
++        f"{enrollment.service.code} payment not received",
++        f"Hello {user.get_short_name()},\n\n{enrollment.admin_note}\n\n"
++        f"{_absolute(request, enrollment.get_absolute_url())}\n",
+         user.email,
+     )
+ 
+@@ -109,16 +200,25 @@ def certificate_issued(certificate, request=None):
+ 
+ 
+ def organisation_status_changed(organisation, request=None):
+-    _send(
+-        "Organisation account update",
+-        f"Hello {organisation.coordinator.get_short_name()},\n\n"
++    coordinator = organisation.coordinator
++    subject = "Organisation account update"
++    body = (
++        f"Hello {coordinator.get_short_name()},\n\n"
+         f"{organisation.name} is now: {organisation.get_status_display()}.\n"
+         + (f"\nNote: {organisation.review_note}\n" if organisation.review_note else "")
+-        + f"\n{_absolute(request, reverse('organisations:dashboard'))}\n",
+-        organisation.coordinator.email,
++        + f"\n{_absolute(request, reverse('organisations:dashboard'))}\n"
++    )
++    event = {organisation.Status.APPROVED: "accepted", organisation.Status.REJECTED: "rejected"}.get(organisation.status)
++    if not event:
++        _send(subject, body, coordinator.email)
++        return
++    _event(
++        event, subject, f"{organisation.name} is now: {organisation.get_status_display()}.\n",
++        (body, coordinator.email),
+     )
+ 
+ 
+ def notify_admins(subject, body):
+-    """Send a short alert to the configured site contact email."""
+-    _send(subject, body, SiteSettings.load().contact_email)
++    """Send a short alert to the admin recipients."""
++    for address in admin_recipients():
++        _send(subject, body, address)
+diff --git a/core/tests.py b/core/tests.py
+index 0151a46..4d5aa06 100644
+--- a/core/tests.py
++++ b/core/tests.py
+@@ -9,7 +9,7 @@ from django.test import TestCase
+ from django.urls import reverse
+ 
+ from accounts.models import StudentProfile, User
+-from core.models import ContactMessage, CorporateInquiry
++from core.models import ContactMessage, CorporateInquiry, NotificationConfig
+ from learning.models import Certificate, Enrollment, UnitProgress
+ from organisations.models import EmployeeProfile, Organisation
+ from services.models import Service
+@@ -255,9 +255,10 @@ class OrganisationTests(SeededTestCase):
+         self.assertEqual(emp.user.student_profile.status, "approved")
+         e = Enrollment.objects.get(student=emp.user)
+         self.assertEqual((e.organisation, e.mode), (org, "corporate"))
+-        self.assertEqual(len(mail.outbox), 1)
+-        self.assertIn("password", mail.outbox[0].body.lower())
+-        link = re.search(r"https?://\S+/password/reset/\S+/", mail.outbox[0].body)
++        invites = [m for m in mail.outbox if m.to == ["peter@sacco.co.ke"]]
++        self.assertEqual(len(invites), 1)
++        self.assertIn("password", invites[0].body.lower())
++        link = re.search(r"https?://\S+/password/reset/\S+/", invites[0].body)
+         self.assertIsNotNone(link)
+ 
+         report = self.client.get(reverse("organisations:export"))
+@@ -366,3 +367,35 @@ class LeadershipTests(SeededTestCase):
+             about = self.client.get(reverse("core:about"))
+         self.assertContains(about, "Chief Operating Officer")
+         self.assertContains(about, "leadership/jane")
++
++
++class EmailNotificationTests(SeededTestCase):
++    def recipients(self):
++        return sorted(address for message in mail.outbox for address in message.to)
++
++    def test_student_and_admins_are_emailed_on_each_step(self):
++        NotificationConfig.objects.update_or_create(pk=1, defaults={"admin_emails": "office@example.com"})
++        both = ["amina@example.com", "office@example.com"]
++        self.register()
++        self.assertEqual(self.recipients(), both)
++
++        profile = StudentProfile.objects.get(user__email="amina@example.com")
++        self.client.force_login(self.admin)
++        for action in ("approve", "reject"):
++            mail.outbox.clear()
++            self.client.post(reverse("portal:student_action", args=[profile.pk]), {"action": action})
++            self.assertEqual(self.recipients(), both)
++
++    def test_switched_off_recipient_gets_nothing(self):
++        NotificationConfig.objects.update_or_create(
++            pk=1, defaults={"admin_emails": "office@example.com", "registered_admin": False}
++        )
++        self.register()
++        self.assertEqual(self.recipients(), ["amina@example.com"])
++
++    def test_only_superusers_open_the_settings(self):
++        self.client.force_login(self.admin)
++        self.assertContains(self.client.get(reverse("portal:email_settings")), "SMTP server")
++        staff = User.objects.create_user(email="staff@example.com", password=PASSWORD, full_name="Staff", is_staff=True)
++        self.client.force_login(staff)
++        self.assertEqual(self.client.get(reverse("portal:email_settings")).status_code, 302)
+diff --git a/learning/views.py b/learning/views.py
+index 02cd517..0557a21 100644
+--- a/learning/views.py
++++ b/learning/views.py
+@@ -78,10 +78,7 @@ def enroll(request, slug):
+             messages.success(request, f"You're enrolled in {service.title}. Start learning below.")
+         else:
+             messages.success(request, f"Enrolment request for {service.title} sent. An administrator will review it shortly.")
+-            notifications.notify_admins(
+-                "New enrolment request",
+-                f"{request.user.full_name} requested {service.code} · {service.title} ({enrollment.get_mode_display()}).",
+-            )
++        notifications.enrollment_requested(enrollment, request)
+         return redirect(enrollment)
+     return render(request, "learning/enroll.html", {"service": service, "form": form})
+ 
+diff --git a/organisations/views.py b/organisations/views.py
+index 3482d9e..e435f03 100644
+--- a/organisations/views.py
++++ b/organisations/views.py
+@@ -27,11 +27,7 @@ def portal(request):
+     if request.method == "POST" and form.is_valid():
+         organisation = form.save()
+         login(request, organisation.coordinator, backend="django.contrib.auth.backends.ModelBackend")
+-        notifications.notify_admins(
+-            "New organisation registration",
+-            f"{organisation.name} ({organisation.get_industry_display()}) registered. "
+-            f"Coordinator: {organisation.coordinator.full_name} <{organisation.coordinator.email}>.",
+-        )
++        notifications.organisation_registered(organisation, request)
+         messages.success(request, f"{organisation.name} is registered. We'll notify you once it's approved.")
+         return redirect("organisations:dashboard")
+     return render(request, "organisations/portal.html", {"form": form})
+@@ -110,6 +106,7 @@ def add_employee(request):
+             email_template_name="registration/employee_invite_email.txt",
+             extra_email_context={"organisation": organisation},
+         )
++    notifications.employee_added(user, organisation)
+     messages.success(request, f"{user.full_name} was added and has been emailed a link to set their password.")
+     return redirect("organisations:dashboard")
+ 
+@@ -125,8 +122,9 @@ def enrol_employee(request):
+     if form.is_valid():
+         employee = form.cleaned_data["employee"]
+         service = form.cleaned_data["service"]
+-        _, created = _enrol(employee.user, service, organisation)
++        enrollment, created = _enrol(employee.user, service, organisation)
+         if created:
++            notifications.enrollment_requested(enrollment, request)
+             messages.success(request, f"{employee.user.full_name} enrolled in {service.title}.")
+         else:
+             messages.info(request, f"{employee.user.full_name} is already enrolled in {service.title}.")
+diff --git a/portal/forms.py b/portal/forms.py
+index ebbfe93..263ca46 100644
+--- a/portal/forms.py
++++ b/portal/forms.py
+@@ -1,6 +1,8 @@
+ from django import forms
+ 
+-from core.models import SiteSettings
++from django.core.validators import validate_email
++
++from core.models import NotificationConfig, SiteSettings
+ 
+ 
+ class SiteSettingsForm(forms.ModelForm):
+@@ -33,3 +35,53 @@ class SiteSettingsForm(forms.ModelForm):
+ 
+ class ReviewNoteForm(forms.Form):
+     note = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}))
++
++
++class NotificationConfigForm(forms.ModelForm):
++    """The password is write-only: leave it blank to keep the saved one."""
++
++    password = forms.CharField(
++        label="Password", required=False, strip=False,
++        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
++    )
++
++    class Meta:
++        model = NotificationConfig
++        fields = [
++            "smtp_host", "smtp_port", "security", "username", "password", "from_name", "from_email", "admin_emails",
++            "registered_student", "registered_admin", "accepted_student", "accepted_admin",
++            "rejected_student", "rejected_admin",
++        ]
++        widgets = {"admin_emails": forms.Textarea(attrs={"rows": 3})}
++
++    SECTIONS = [
++        ("Email server", ["smtp_host", "smtp_port", "security", "username", "password"]),
++        ("Sender and admins", ["from_name", "from_email", "admin_emails"]),
++        ("When someone registers", ["registered_student", "registered_admin"]),
++        ("When someone is accepted", ["accepted_student", "accepted_admin"]),
++        ("When someone is rejected", ["rejected_student", "rejected_admin"]),
++    ]
++
++    def __init__(self, *args, **kwargs):
++        super().__init__(*args, **kwargs)
++        if self.instance.password:
++            self.fields["password"].help_text = "A password is saved. Leave blank to keep it."
++
++    def sections(self):
++        return [(title, [self[name] for name in names]) for title, names in self.SECTIONS]
++
++    def clean_password(self):
++        return self.cleaned_data.get("password") or self.instance.password
++
++    def clean_admin_emails(self):
++        value = self.cleaned_data.get("admin_emails", "")
++        for address in value.replace(",", "\n").splitlines():
++            if address.strip():
++                validate_email(address.strip())
++        return value
++
++    def clean(self):
++        cleaned = super().clean()
++        if cleaned.get("smtp_host") and not cleaned.get("from_email"):
++            self.add_error("from_email", "Enter the address your emails are sent from.")
++        return cleaned
+diff --git a/portal/urls.py b/portal/urls.py
+index 1a5a3ed..7f3e4be 100644
+--- a/portal/urls.py
++++ b/portal/urls.py
+@@ -50,6 +50,8 @@ urlpatterns = [
+ 
+     # Settings
+     path("settings/", views.site_settings, name="settings"),
++    path("settings/email/", views.email_settings, name="email_settings"),
++    path("settings/email/test/", views.email_test, name="email_test"),
+ ]
+ 
+ urlpatterns += crud_urls(
+diff --git a/portal/views.py b/portal/views.py
+index 9064f7e..600e145 100644
+--- a/portal/views.py
++++ b/portal/views.py
+@@ -1,8 +1,10 @@
+ import csv
+ from datetime import timedelta
+ 
++from django.conf import settings
+ from django.contrib import messages
+ from django.core.cache import cache
++from django.core.mail import send_mail
+ from django.core.paginator import Paginator
+ from django.db import transaction
+ from django.db.models import Count, F, Q, Sum
+@@ -15,7 +17,7 @@ from django.views.decorators.http import require_POST
+ from accounts.decorators import staff_required, superuser_required
+ from accounts.models import StudentProfile
+ from core import notifications
+-from core.models import ContactMessage, CorporateInquiry, SiteSettings
++from core.models import ContactMessage, CorporateInquiry, NotificationConfig, SiteSettings
+ from core.utils import redirect_back
+ from learning.models import Certificate, Enrollment
+ from organisations.models import Organisation
+@@ -27,7 +29,7 @@ from payments.models import MpesaConfig, MpesaTransaction
+ from services.forms import ServiceForm, UnitFormSet
+ from services.models import Service
+ 
+-from .forms import SiteSettingsForm
++from .forms import NotificationConfigForm, SiteSettingsForm
+ 
+ 
+ def _paginate(request, queryset, per_page=25):
+@@ -334,7 +336,7 @@ def enrollment_action(request, pk):
+         enrollment.payment_status = Enrollment.PaymentStatus.UNPAID
+         enrollment.admin_note = note or "The payment reference could not be verified. Please resubmit."
+         enrollment.save(update_fields=["payment_status", "admin_note"])
+-        notifications.enrollment_status_changed(enrollment, request)
++        notifications.payment_rejected(enrollment, request)
+         messages.success(request, "Payment marked as not received; the learner can resubmit.")
+     elif action == "mark_completed":
+         enrollment.status = Enrollment.Status.COMPLETED
+@@ -667,3 +669,31 @@ def site_settings(request):
+         messages.success(request, "Site settings saved.")
+         return redirect("portal:settings")
+     return render(request, "portal/settings.html", {"section": "settings", "form": form})
++
++
++# Superuser only: this page holds the email password.
++@superuser_required
++def email_settings(request):
++    config = NotificationConfig.load()
++    form = NotificationConfigForm(request.POST or None, instance=config)
++    if request.method == "POST" and form.is_valid():
++        form.save()
++        messages.success(request, "Email settings saved.")
++        return redirect("portal:email_settings")
++    return render(request, "portal/email_settings.html", {"section": "email", "form": form})
++
++
++@require_POST
++@superuser_required
++def email_test(request):
++    host = NotificationConfig.load().smtp_host
++    try:
++        send_mail("Test email", "Your email settings work.", settings.DEFAULT_FROM_EMAIL, [request.user.email])
++    except Exception as exc:
++        messages.error(request, f"Test failed: {exc}")
++    else:
++        if host:
++            messages.success(request, f"Test email sent to {request.user.email} through {host}.")
++        else:
++            messages.warning(request, "No SMTP server is saved here, so the server's default email settings were used.")
++    return redirect("portal:email_settings")
+diff --git a/templates/portal/base_portal.html b/templates/portal/base_portal.html
+index fa2d801..c46a953 100644
+--- a/templates/portal/base_portal.html
++++ b/templates/portal/base_portal.html
+@@ -27,6 +27,7 @@
+     <a class="nav{% if section == 'faqs' %} active{% endif %}" href="{% url 'portal:faqs_list' %}">{% include "partials/icon.html" with name="help" %} FAQs</a>
+     <a class="nav{% if section == 'leadership' %} active{% endif %}" href="{% url 'portal:leadership_list' %}">{% include "partials/icon.html" with name="users" %} Leadership</a>
+     <a class="nav{% if section == 'settings' %} active{% endif %}" href="{% url 'portal:settings' %}">{% include "partials/icon.html" with name="settings" %} Site settings</a>
++    {% if user.is_superuser %}<a class="nav{% if section == 'email' %} active{% endif %}" href="{% url 'portal:email_settings' %}">{% include "partials/icon.html" with name="mail" %} Email notifications</a>{% endif %}
+ 
+     <div class="side-foot">
+       <a href="{% url 'core:home' %}" target="_blank">View public site ↗</a>
+diff --git a/templates/portal/email_settings.html b/templates/portal/email_settings.html
+new file mode 100644
+index 0000000..42b7ea4
+--- /dev/null
++++ b/templates/portal/email_settings.html
+@@ -0,0 +1,29 @@
++{% extends "portal/base_portal.html" %}
++{% block page_title %}Email notifications{% endblock %}
++{% block crumbs %}<strong>Email notifications</strong>{% endblock %}
++
++{% block portal_content %}
++<div class="page-title">
++  <div><h1>Email notifications</h1><p>Choose who is emailed about registrations, approvals and rejections, and which mail server sends it.</p></div>
++  <form method="post" action="{% url 'portal:email_test' %}">
++    {% csrf_token %}
++    <button class="btn btn-sm btn-outline" type="submit">Send test email to me</button>
++  </form>
++</div>
++<p class="muted small">Save your changes before sending a test.</p>
++<form method="post" novalidate style="max-width:900px">
++  {% csrf_token %}
++  {% include "partials/form_errors.html" %}
++  <div class="stack">
++    {% for title, fields in form.sections %}
++    <div class="panel">
++      <div class="panel-head"><h3>{{ title }}</h3></div>
++      <div class="panel-body"><div class="form-grid">
++        {% for field in fields %}{% include "partials/field.html" with full=True %}{% endfor %}
++      </div></div>
++    </div>
++    {% endfor %}
++  </div>
++  <div class="sticky-actions"><button class="btn btn-sm btn-primary" type="submit">Save settings</button></div>
++</form>
++{% endblock %}

@@ -184,3 +184,48 @@ class LeadershipMember(models.Model):
     @property
     def initials(self):
         return "".join(word[0] for word in self.name.split()[:2]).upper()
+
+
+class NotificationConfig(models.Model):
+    """Email server and notification switches edited in the management portal (single row)."""
+
+    class Security(models.TextChoices):
+        TLS = "tls", "STARTTLS (usually port 587)"
+        SSL = "ssl", "SSL (usually port 465)"
+        NONE = "none", "None (testing only)"
+
+    smtp_host = models.CharField(
+        "SMTP server", max_length=200, blank=True,
+        help_text="e.g. smtp.gmail.com. Leave blank to use the server's own email settings.",
+    )
+    smtp_port = models.PositiveIntegerField("Port", default=587)
+    security = models.CharField(max_length=4, choices=Security.choices, default=Security.TLS)
+    username = models.CharField(max_length=200, blank=True)
+    password = models.CharField(max_length=200, blank=True)
+    from_name = models.CharField("Sender name", max_length=120, blank=True)
+    from_email = models.EmailField("Sender email", blank=True)
+    admin_emails = models.TextField(
+        "Admin recipients", blank=True,
+        help_text="One or more addresses, separated by commas or new lines. Blank uses the site contact email.",
+    )
+
+    registered_student = models.BooleanField("Email the student", default=True)
+    registered_admin = models.BooleanField("Email the admins", default=True)
+    accepted_student = models.BooleanField("Email the student", default=True)
+    accepted_admin = models.BooleanField("Email the admins", default=True)
+    rejected_student = models.BooleanField("Email the student", default=True)
+    rejected_admin = models.BooleanField("Email the admins", default=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "email settings"
+
+    def __str__(self):
+        return "Email settings"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        return cls.objects.get_or_create(pk=1)[0]
